@@ -270,4 +270,93 @@ export interface PwnedRangeResult {
   rangeText: string;
 }
 
+export type BurnerProvider = "mail.tm" | "mail.gw";
+
+export interface BurnerDomain {
+  id: string;
+  domain: string;
+  isActive: boolean;
+  provider?: BurnerProvider;
+}
+
+export interface BurnerMailboxSession {
+  accountId: string;
+  address: string;
+  password: string;
+  token: string;
+  provider?: BurnerProvider;
+  createdAt: string;
+}
+
+export interface BurnerMessageSummary {
+  id: string;
+  fromAddress: string;
+  fromName: string;
+  subject: string;
+  intro: string;
+  seen: boolean;
+  hasAttachments: boolean;
+  createdAt: string;
+}
+
+export interface BurnerMessageDetail {
+  id: string;
+  fromAddress: string;
+  fromName: string;
+  toAddress: string;
+  subject: string;
+  text: string;
+  createdAt: string;
+  detectedCodes: string[];
+}
+
+export interface OpsecChecklistState {
+  dedicatedBrowserProfile: boolean;
+  vpnExitMatchedRegion: boolean;
+  timezoneAligned: boolean;
+  localeKeyboardAligned: boolean;
+  activeHoursDisciplined: boolean;
+  avatarMetadataStripped: boolean;
+  avatarHashShifted: boolean;
+  uniqueEmailIsolated: boolean;
+  uniquePasswordStored: boolean;
+  totp2faEnabled: boolean;
+  zeroCrossPosting: boolean;
+  noPersonalRecoveryLinks: boolean;
+}
+
+export interface SockPuppetPersona {
+  id: string;
+  codename: string;
+  fullName: string;
+  firstName: string;
+  lastName: string;
+  gender: "Pria" | "Wanita";
+  age: number;
+  birthDate: string;
+  regionLabel: string;
+  country: string;
+  city: string;
+  postalArea: string;
+  timezone: string;
+  utcOffset: string;
+  locale: string;
+  keyboardLayout: string;
+  activeWindow: string;
+  suggestedUserAgent: string;
+  profession: string;
+  workplaceContext: string;
+  interests: string[];
+  toneStyle: string;
+  bio: string;
+  backstoryNote: string;
+  usernameCandidates: string[];
+  burnerEmail?: string;
+  burnerPassword?: string;
+  vaultPassword?: string;
+  totpSecret?: string;
+  assignedPlatforms: string[];
+  opsecChecklist: OpsecChecklistState;
+  createdAt: string;
+}
 

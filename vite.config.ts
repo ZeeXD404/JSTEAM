@@ -3,17 +3,18 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
+import { jstObfuscatorPlugin } from './scripts/viteObfuscator';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      jstObfuscatorPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
@@ -27,8 +28,9 @@ export default defineConfig(({ mode }) => {
         }
       })
     ],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+    build: {
+      minify: false,
+      sourcemap: false
     },
     resolve: {
       alias: {

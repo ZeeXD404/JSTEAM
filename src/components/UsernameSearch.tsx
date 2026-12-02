@@ -167,7 +167,7 @@ export default function UsernameSearch() {
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="USERNAME ATAU NAMA LENGKAP (CONTOH: Herman Dirgantara)..."
+          placeholder="USERNAME ATAU NAMA LENGKAP TARGET..."
           className="tactical-input sm:border-r-0"
         />
         <button type="submit" disabled={loading || !username.trim()} className="tactical-btn sm:w-48 whitespace-nowrap">

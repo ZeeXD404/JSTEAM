@@ -20,13 +20,13 @@ import {
   MessageSquare,
   Car,
   Mail,
-  Bot,
-  Send,
   Phone,
   Hash,
   Link2,
   Wallet,
-  ShieldAlert
+  ShieldAlert,
+  UserCheck,
+  VenetianMask
 } from 'lucide-react';
 import UsernameSearch from './components/UsernameSearch';
 import IPSearch from './components/IPSearch';
@@ -43,11 +43,11 @@ import UrlInspector from './components/UrlInspector';
 import CryptoTracer from './components/CryptoTracer';
 import LeakChecker from './components/LeakChecker';
 import About from './components/About';
-import WhatsappBot from './components/WhatsappBot';
-import TelegramBot from './components/TelegramBot';
+import Developer from './components/Developer';
+import SockPuppetLab from './components/SockPuppetLab';
 import { cn } from './lib/utils';
 
-type Tab = 'username' | 'email' | 'phone' | 'url' | 'crypto' | 'leak' | 'ip' | 'network' | 'metadata' | 'hash' | 'dorker' | 'vehicle' | 'nik' | 'social' | 'whatsapp' | 'telegram' | 'about';
+type Tab = 'username' | 'email' | 'phone' | 'url' | 'crypto' | 'leak' | 'ip' | 'network' | 'metadata' | 'hash' | 'dorker' | 'vehicle' | 'nik' | 'sockpuppet' | 'social' | 'about' | 'developer';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('username');
@@ -115,9 +115,9 @@ export default function App() {
     { id: 'dorker', label: 'Google Dork', icon: SearchCode },
     { id: 'vehicle', label: 'Pelacakan Plat', icon: Car },
     { id: 'nik', label: 'Analisis NIK', icon: Fingerprint },
-    { id: 'whatsapp', label: 'WA Bot', icon: Bot },
-    { id: 'telegram', label: 'TG Bot', icon: Send },
+    { id: 'sockpuppet', label: 'Sock Puppet', icon: VenetianMask },
     { id: 'about', label: 'Tentang JSTeam', icon: Info },
+    { id: 'developer', label: 'Tentang Pengembang', icon: UserCheck },
   ] as const;
 
   return (
@@ -238,9 +238,9 @@ export default function App() {
             {tabId === 'dorker' && <GoogleDorker />}
             {tabId === 'vehicle' && <VehicleSearch />}
             {tabId === 'nik' && <NikSearch />}
-            {tabId === 'whatsapp' && <WhatsappBot />}
-            {tabId === 'telegram' && <TelegramBot />}
+            {tabId === 'sockpuppet' && <SockPuppetLab />}
             {tabId === 'about' && <About />}
+            {tabId === 'developer' && <Developer />}
           </div>
         ))}
       </main>

@@ -8,8 +8,6 @@ import cors from "cors";
 import { promisify } from "util";
 import crypto from "crypto";
 
-import { initWhatsApp, getBotStatus, resetBot } from "./whatsapp.js";
-import { initTelegramBot, getTelegramBotStatus, resetTelegramBot } from "./telegram.js";
 import {
   scanUsernameSites,
   isPrivateOrReservedIp,
@@ -41,47 +39,6 @@ app.use((req, _res, next) => {
 // API Routes
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
-});
-
-// WhatsApp Bot Routes (untouched behavior)
-app.get("/api/whatsapp/status", (_req, res) => {
-  res.json(getBotStatus());
-});
-
-app.post("/api/whatsapp/start", (_req, res) => {
-  initWhatsApp();
-  res.json({ success: true, message: "WhatsApp bot initializing..." });
-});
-
-app.post("/api/whatsapp/reset", async (_req, res) => {
-  await resetBot();
-  res.json({ success: true, message: "WhatsApp bot stopped/reset." });
-});
-
-// Telegram Bot Routes (untouched behavior)
-app.get("/api/telegram/status", (_req, res) => {
-  res.json(getTelegramBotStatus());
-});
-
-app.post("/api/telegram/start", async (req, res) => {
-  const { token } = req.body ?? {};
-  if (!token || typeof token !== "string" || !token.trim()) {
-    return res.status(400).json({ success: false, error: "Token bot wajib diisi." });
-  }
-  const result = await initTelegramBot(token);
-  if (!result.success) {
-    return res.status(400).json({ success: false, error: result.error || "Gagal memulai bot Telegram." });
-  }
-  res.json({
-    success: true,
-    message: "Telegram bot active.",
-    botUsername: result.botUsername
-  });
-});
-
-app.post("/api/telegram/reset", async (_req, res) => {
-  await resetTelegramBot();
-  res.json({ success: true, message: "Telegram bot stopped/reset." });
 });
 
 function sanitizeDomain(raw: string): string {
@@ -1499,6 +1456,222 @@ app.get("/api/osint/pwned-range/:prefix", async (req, res) => {
   }
 });
 
+// ==================== BURNER EMAIL (MAIL.TM + MAIL.GW DUAL PROVIDER PROXY) ====================
+
+const MAIL_PROVIDER_BASES: Record<"mail.tm" | "mail.gw", string> = {
+  "mail.tm": "https://api.mail.tm",
+  "mail.gw": "https://api.mail.gw"
+};
+
+function resolveMailProvider(raw?: unknown): { provider: "mail.tm" | "mail.gw"; baseUrl: string } {
+  if (raw === "mail.gw") {
+    return { provider: "mail.gw", baseUrl: MAIL_PROVIDER_BASES["mail.gw"] };
+  }
+  return { provider: "mail.tm", baseUrl: MAIL_PROVIDER_BASES["mail.tm"] };
+}
+
+function stripHtmlToPlainText(rawHtml: unknown): string {
+  const joined = Array.isArray(rawHtml) ? rawHtml.join("\n") : typeof rawHtml === "string" ? rawHtml : "";
+  return joined
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function extractOtpCandidates(subject: string, text: string): string[] {
+  const combined = `${subject}\n${text}`;
+  const matches = combined.match(/\b\d{4,8}\b/g) || [];
+  const filtered = matches.filter((m) => !(m.length === 4 && (m.startsWith("19") || m.startsWith("20"))));
+  return Array.from(new Set(filtered)).slice(0, 6);
+}
+
+async function fetchDomainsFromProvider(provider: "mail.tm" | "mail.gw") {
+  const baseUrl = MAIL_PROVIDER_BASES[provider];
+  const response = await axios.get(`${baseUrl}/domains`, {
+    timeout: 11000,
+    headers: { Accept: "application/json", "User-Agent": "JST-OSINT/1.0" }
+  });
+  const list = response.data?.["hydra:member"] ?? (Array.isArray(response.data) ? response.data : []);
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error(`No active domains from ${provider}`);
+  }
+  const active = list
+    .filter((d: any) => d && d.domain && d.isActive !== false)
+    .map((d: any) => ({
+      id: `${provider}:${String(d.id || d.domain)}`,
+      domain: String(d.domain),
+      isActive: Boolean(d.isActive ?? true),
+      provider
+    }));
+  if (active.length === 0) {
+    throw new Error(`Empty active domains from ${provider}`);
+  }
+  return active;
+}
+
+app.get("/api/osint/burner-mail/domains", async (_req, res) => {
+  try {
+    const active = await Promise.any([
+      fetchDomainsFromProvider("mail.tm"),
+      fetchDomainsFromProvider("mail.gw")
+    ]);
+    res.json(active);
+  } catch {
+    res.status(502).json({ error: "Server layanan email sementara (Mail.tm & Mail.gw) sedang lambat atau tidak merespons." });
+  }
+});
+
+app.post("/api/osint/burner-mail/create", async (req, res) => {
+  const address = typeof req.body?.address === "string" ? req.body.address.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const { provider, baseUrl } = resolveMailProvider(req.body?.provider);
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+    return res.status(400).json({ error: "Format alamat email burner tidak valid." });
+  }
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: "Password mailbox harus 8-128 karakter." });
+  }
+
+  try {
+    const accRes = await axios.post(
+      `${baseUrl}/accounts`,
+      { address, password },
+      { timeout: 11000, headers: { "Content-Type": "application/json", Accept: "application/json" } }
+    );
+    const tokenRes = await axios.post(
+      `${baseUrl}/token`,
+      { address, password },
+      { timeout: 11000, headers: { "Content-Type": "application/json", Accept: "application/json" } }
+    );
+
+    if (!tokenRes.data?.token) {
+      return res.status(502).json({ error: "Mailbox dibuat, tetapi gagal mendapatkan token sesi." });
+    }
+
+    res.json({
+      accountId: String(accRes.data?.id || tokenRes.data?.id || ""),
+      address: String(accRes.data?.address || address),
+      password,
+      token: String(tokenRes.data.token),
+      provider,
+      createdAt: new Date().toISOString()
+    });
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status === 422) {
+      return res.status(422).json({ error: "Alamat email sudah digunakan atau domain tidak valid. Gunakan nama alias lain." });
+    }
+    if (status === 429) {
+      return res.status(429).json({ error: "Terlalu banyak permintaan pembuatan email. Tunggu beberapa detik." });
+    }
+    return res.status(502).json({ error: `Gagal membuat burner mailbox di ${provider} (timeout atau gangguan jaringan).` });
+  }
+});
+
+app.post("/api/osint/burner-mail/messages", async (req, res) => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const { baseUrl } = resolveMailProvider(req.body?.provider);
+  if (!token || token.length < 20) {
+    return res.status(400).json({ error: "Token sesi mailbox tidak valid." });
+  }
+
+  try {
+    const response = await axios.get(`${baseUrl}/messages?page=1`, {
+      timeout: 11000,
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+    });
+    const list = response.data?.["hydra:member"] ?? (Array.isArray(response.data) ? response.data : []);
+    const messages = Array.isArray(list)
+      ? list.map((m: any) => ({
+          id: String(m.id || ""),
+          fromAddress: String(m.from?.address || ""),
+          fromName: String(m.from?.name || m.from?.address || "Unknown"),
+          subject: String(m.subject || "(Tanpa Subjek)"),
+          intro: String(m.intro || ""),
+          seen: Boolean(m.seen),
+          hasAttachments: Boolean(m.hasAttachments),
+          createdAt: String(m.createdAt || "")
+        }))
+      : [];
+    res.json(messages);
+  } catch (err: any) {
+    if (err?.response?.status === 401) {
+      return res.status(401).json({ error: "Sesi mailbox sudah kedaluwarsa atau telah dihapus." });
+    }
+    res.status(502).json({ error: "Gagal menyinkronkan kotak masuk burner email." });
+  }
+});
+
+app.post("/api/osint/burner-mail/message/:id", async (req, res) => {
+  const msgId = String(req.params.id || "").trim();
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const { baseUrl } = resolveMailProvider(req.body?.provider);
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(msgId)) {
+    return res.status(400).json({ error: "ID pesan tidak valid." });
+  }
+  if (!token || token.length < 20) {
+    return res.status(400).json({ error: "Token sesi mailbox tidak valid." });
+  }
+
+  try {
+    const response = await axios.get(`${baseUrl}/messages/${encodeURIComponent(msgId)}`, {
+      timeout: 11000,
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+    });
+    const m = response.data || {};
+    const subject = String(m.subject || "(Tanpa Subjek)");
+    const plain =
+      typeof m.text === "string" && m.text.trim()
+        ? m.text.trim()
+        : stripHtmlToPlainText(m.html);
+    const toList = Array.isArray(m.to) ? m.to.map((t: any) => t?.address).filter(Boolean).join(", ") : "";
+
+    res.json({
+      id: String(m.id || msgId),
+      fromAddress: String(m.from?.address || ""),
+      fromName: String(m.from?.name || m.from?.address || "Unknown"),
+      toAddress: toList,
+      subject,
+      text: plain || "(Isi pesan kosong)",
+      createdAt: String(m.createdAt || ""),
+      detectedCodes: extractOtpCandidates(subject, plain)
+    });
+  } catch {
+    res.status(502).json({ error: "Gagal memuat detail pesan masuk." });
+  }
+});
+
+app.post("/api/osint/burner-mail/burn", async (req, res) => {
+  const accountId = typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const { baseUrl } = resolveMailProvider(req.body?.provider);
+  if (!/^[a-zA-Z0-9_-]{4,80}$/.test(accountId) || !token || token.length < 20) {
+    return res.status(400).json({ error: "Parameter akun atau token tidak valid." });
+  }
+
+  try {
+    await axios.delete(`${baseUrl}/accounts/${encodeURIComponent(accountId)}`, {
+      timeout: 10000,
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    res.json({ burned: true });
+  } catch {
+    res.status(502).json({ error: "Gagal menghapus akun burner dari server email." });
+  }
+});
+
 async function startServer() {
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found" });
@@ -1513,6 +1686,12 @@ async function startServer() {
     app.use(viteServer.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
+    app.use((req, res, next) => {
+      if (req.path === "/server.cjs" || req.path.endsWith(".map")) {
+        return res.status(404).end();
+      }
+      next();
+    });
     app.use(express.static(distPath));
     app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
@@ -1521,7 +1700,6 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
-    void initTelegramBot();
   });
 }
 
