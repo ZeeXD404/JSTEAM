@@ -3,10 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  Terminal, 
   Search, 
   MapPin, 
   Globe, 
@@ -22,7 +21,12 @@ import {
   Car,
   Mail,
   Bot,
-  Send
+  Send,
+  Phone,
+  Hash,
+  Link2,
+  Wallet,
+  ShieldAlert
 } from 'lucide-react';
 import UsernameSearch from './components/UsernameSearch';
 import IPSearch from './components/IPSearch';
@@ -33,17 +37,28 @@ import VehicleSearch from './components/VehicleSearch';
 import NikSearch from './components/NikSearch';
 import SocialIntelligence from './components/SocialIntelligence';
 import EmailSearch from './components/EmailSearch';
+import PhoneSearch from './components/PhoneSearch';
+import HashTools from './components/HashTools';
+import UrlInspector from './components/UrlInspector';
+import CryptoTracer from './components/CryptoTracer';
+import LeakChecker from './components/LeakChecker';
 import About from './components/About';
 import WhatsappBot from './components/WhatsappBot';
 import TelegramBot from './components/TelegramBot';
 import { cn } from './lib/utils';
 
-type Tab = 'username' | 'email' | 'ip' | 'network' | 'metadata' | 'dorker' | 'vehicle' | 'nik' | 'social' | 'whatsapp' | 'telegram' | 'about';
+type Tab = 'username' | 'email' | 'phone' | 'url' | 'crypto' | 'leak' | 'ip' | 'network' | 'metadata' | 'hash' | 'dorker' | 'vehicle' | 'nik' | 'social' | 'whatsapp' | 'telegram' | 'about';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('username');
+  const [mountedTabs, setMountedTabs] = useState<Tab[]>(['username']);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [booting, setBooting] = useState(true);
+  const trackId = useMemo(() => Math.random().toString(36).substring(7).toUpperCase(), []);
+
+  useEffect(() => {
+    setMountedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  }, [activeTab]);
 
   useEffect(() => {
     const timer = setTimeout(() => setBooting(false), 2000);
@@ -89,9 +104,14 @@ export default function App() {
     { id: 'username', label: 'Cek Username', icon: Search },
     { id: 'social', label: 'Intel Sosmed', icon: MessageSquare },
     { id: 'email', label: 'Lacak Email', icon: Mail },
+    { id: 'phone', label: 'Lacak HP', icon: Phone },
+    { id: 'url', label: 'Cek URL', icon: Link2 },
+    { id: 'crypto', label: 'Crypto Trace', icon: Wallet },
+    { id: 'leak', label: 'Audit Kebocoran', icon: ShieldAlert },
     { id: 'ip', label: 'Lacak IP', icon: MapPin },
     { id: 'network', label: 'Info Domain', icon: Globe },
     { id: 'metadata', label: 'Cek Metadata', icon: ImageIcon },
+    { id: 'hash', label: 'Hash Lab', icon: Hash },
     { id: 'dorker', label: 'Google Dork', icon: SearchCode },
     { id: 'vehicle', label: 'Pelacakan Plat', icon: Car },
     { id: 'nik', label: 'Analisis NIK', icon: Fingerprint },
@@ -202,35 +222,34 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-16">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.3 }}
-          >
-            {activeTab === 'username' && <UsernameSearch />}
-            {activeTab === 'email' && <EmailSearch />}
-            {activeTab === 'ip' && <IPSearch />}
-            {activeTab === 'network' && <NetworkTools />}
-            {activeTab === 'metadata' && <MetadataSearch />}
-            {activeTab === 'dorker' && <GoogleDorker />}
-            {activeTab === 'vehicle' && <VehicleSearch />}
-            {activeTab === 'nik' && <NikSearch />}
-            {activeTab === 'social' && <SocialIntelligence />}
-            {activeTab === 'whatsapp' && <WhatsappBot />}
-            {activeTab === 'telegram' && <TelegramBot />}
-            {activeTab === 'about' && <About />}
-          </motion.div>
-        </AnimatePresence>
+        {mountedTabs.map((tabId) => (
+          <div key={tabId} className={activeTab === tabId ? 'block' : 'hidden'}>
+            {tabId === 'username' && <UsernameSearch />}
+            {tabId === 'social' && <SocialIntelligence />}
+            {tabId === 'email' && <EmailSearch />}
+            {tabId === 'phone' && <PhoneSearch />}
+            {tabId === 'url' && <UrlInspector />}
+            {tabId === 'crypto' && <CryptoTracer />}
+            {tabId === 'leak' && <LeakChecker />}
+            {tabId === 'ip' && <IPSearch />}
+            {tabId === 'network' && <NetworkTools />}
+            {tabId === 'metadata' && <MetadataSearch />}
+            {tabId === 'hash' && <HashTools />}
+            {tabId === 'dorker' && <GoogleDorker />}
+            {tabId === 'vehicle' && <VehicleSearch />}
+            {tabId === 'nik' && <NikSearch />}
+            {tabId === 'whatsapp' && <WhatsappBot />}
+            {tabId === 'telegram' && <TelegramBot />}
+            {tabId === 'about' && <About />}
+          </div>
+        ))}
       </main>
 
       {/* Footer */}
       <footer className="border-t border-cyber-border py-8 px-6 bg-black/40">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
           <div className="flex items-center gap-6 font-mono text-[10px] text-gray-700">
-            <span className="flex items-center gap-2"><Fingerprint className="size-3 text-cyber-red" /> TRACK_ID: {Math.random().toString(36).substring(7).toUpperCase()}</span>
+            <span className="flex items-center gap-2"><Fingerprint className="size-3 text-cyber-red" /> TRACK_ID: {trackId}</span>
             <span className="hidden sm:inline border-l border-cyber-border pl-6">NODE_ADDR: 127.0.0.1</span>
           </div>
           <p className="font-mono text-[9px] text-gray-500 uppercase tracking-[0.5em] text-center">

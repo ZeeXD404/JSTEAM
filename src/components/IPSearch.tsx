@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { getIPInfo } from "../services/osintService";
+import { getIPInfo, downloadExportFile } from "../services/osintService";
 import { IPInfo } from "../types";
-import { Globe, MapPin, Server, Search, Loader2 } from "lucide-react";
+import { Globe, MapPin, Server, Search, Loader2, ShieldAlert, ShieldCheck, Network, Download } from "lucide-react";
 import { motion } from "motion/react";
 
 export default function IPSearch() {
@@ -12,14 +12,15 @@ export default function IPSearch() {
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ip) return;
+    const clean = ip.trim();
+    if (!clean) return;
 
     setLoading(true);
     setError("");
     setResults(null);
 
     try {
-      const data = await getIPInfo(ip);
+      const data = await getIPInfo(clean);
       setResults(data);
     } catch (err: any) {
       setError(err.response?.data?.error || err.message || "NODE_RESOLUTION_FAILED");
@@ -28,10 +29,26 @@ export default function IPSearch() {
     }
   };
 
+  const handleExport = () => {
+    if (!results) return;
+    downloadExportFile(
+      `jst-osint-ip-${results.ip}.json`,
+      JSON.stringify({ timestamp: new Date().toISOString(), ...results }, null, 2),
+      "application/json"
+    );
+  };
+
+  const hasCoords = typeof results?.latitude === "number" && typeof results?.longitude === "number";
+
   return (
-    <div className="space-y-8 sm:space-y-12">
+    <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">Intel Geografis</h2>
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+          Intel Geografis &amp; Jaringan IP
+        </h2>
+        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+          Geolokasi, ASN, Reverse DNS, Proxy/Hosting Flag, Blacklist DNSBL &amp; Port Probe
+        </p>
       </div>
 
       <form onSubmit={handleSearch} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0">
@@ -39,10 +56,10 @@ export default function IPSearch() {
           type="text"
           value={ip}
           onChange={(e) => setIp(e.target.value)}
-          placeholder="ALAMAT_IP_TARGET..."
+          placeholder="ALAMAT_IP_TARGET (IPv4 / IPv6)..."
           className="tactical-input sm:border-r-0"
         />
-        <button type="submit" disabled={loading} className="tactical-btn sm:w-48 whitespace-nowrap">
+        <button type="submit" disabled={loading || !ip.trim()} className="tactical-btn sm:w-48 whitespace-nowrap">
           {loading ? <Loader2 className="animate-spin size-5" /> : <Search className="size-5" />}
           RESOLUSI
         </button>
@@ -58,69 +75,162 @@ export default function IPSearch() {
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl mx-auto"
+          className="space-y-6 max-w-6xl mx-auto"
         >
-          <div className="tactical-card space-y-6">
-            <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
-              <Globe className="size-5 text-cyber-red" /> LOG_LOKASI
-            </h3>
-            <div className="space-y-4 font-mono text-xs text-gray-400">
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">KOTA:</span>
-                <span className="text-white uppercase tracking-widest text-right break-words">{results.city || "TIDAK_DIKETAHUI"}</span>
+          {/* Flags & Export */}
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-black/60 border border-cyber-border p-4">
+            <div className="flex flex-wrap gap-2 font-mono text-[10px] uppercase">
+              <span className={`px-3 py-1 border ${results.is_proxy ? "border-cyber-red text-cyber-red bg-cyber-red/10" : "border-cyber-border text-gray-400"}`}>
+                PROXY/VPN: {results.is_proxy ? "TERDETEKSI" : "TIDAK"}
+              </span>
+              <span className={`px-3 py-1 border ${results.is_hosting ? "border-yellow-500 text-yellow-500 bg-yellow-500/10" : "border-cyber-border text-gray-400"}`}>
+                DATACENTER/HOSTING: {results.is_hosting ? "YA" : "TIDAK"}
+              </span>
+              <span className={`px-3 py-1 border ${results.is_mobile ? "border-blue-400 text-blue-400 bg-blue-500/10" : "border-cyber-border text-gray-400"}`}>
+                MOBILE CARRIER: {results.is_mobile ? "YA" : "TIDAK"}
+              </span>
+              {results.asn && (
+                <span className="px-3 py-1 border border-cyber-border text-white bg-black">
+                  {results.asn}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExport}
+              className="px-3 py-1.5 border border-cyber-border bg-black text-gray-300 hover:border-cyber-red hover:text-cyber-red font-mono text-[10px] uppercase flex items-center gap-1.5 transition-colors"
+            >
+              <Download className="size-3.5" /> JSON
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="tactical-card space-y-6">
+              <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
+                <Globe className="size-5 text-cyber-red" /> LOG_LOKASI
+              </h3>
+              <div className="space-y-4 font-mono text-xs text-gray-400">
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">KOTA:</span>
+                  <span className="text-white uppercase tracking-widest text-right break-words">{results.city || "TIDAK_DIKETAHUI"}</span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">WILAYAH:</span>
+                  <span className="text-white uppercase tracking-widest text-right break-words">{results.region || "TIDAK_DIKETAHUI"}</span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">NEGARA:</span>
+                  <span className="text-white uppercase tracking-widest text-right break-words">
+                    {results.country_name || "TIDAK_DIKETAHUI"} {results.country_code ? `(${results.country_code})` : ""}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">ZONA_WAKTU:</span>
+                  <span className="text-white text-right break-all">{results.timezone || "TIDAK_DIKETAHUI"}</span>
+                </div>
               </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">WILAYAH:</span>
-                <span className="text-white uppercase tracking-widest text-right break-words">{results.region || "TIDAK_DIKETAHUI"}</span>
-              </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">NEGARA:</span>
-                <span className="text-white uppercase tracking-widest text-right break-words">{results.country_name || "TIDAK_DIKETAHUI"}</span>
-              </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">ZONA_WAKTU:</span>
-                <span className="text-white text-right break-all">{results.timezone || "TIDAK_DIKETAHUI"}</span>
+            </div>
+
+            <div className="tactical-card space-y-6">
+              <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
+                <Server className="size-5 text-cyber-red" /> LOG_INFRASTRUKTUR
+              </h3>
+              <div className="space-y-4 font-mono text-xs text-gray-400">
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">ISP / ORG:</span>
+                  <span className="text-white break-all text-right uppercase font-bold">{results.org || results.isp || "____"}</span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">AS_NAME:</span>
+                  <span className="text-white break-all text-right">{results.asname || "____"}</span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">REVERSE_DNS:</span>
+                  <span className="text-white break-all text-right">
+                    {results.reverse_dns && results.reverse_dns.length > 0 ? results.reverse_dns.join(", ") : "TIDAK_ADA_PTR"}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">KOORDINAT:</span>
+                  <span className="text-white tabular-nums">
+                    {hasCoords ? `${results.latitude}, ${results.longitude}` : "____"}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="tactical-card space-y-6">
-            <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
-              <Server className="size-5 text-cyber-red" /> LOG_INFRASTRUKTUR
-            </h3>
-            <div className="space-y-4 font-mono text-xs text-gray-400">
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">ISP:</span>
-                <span className="text-white break-all text-right uppercase font-bold">{results.org || "____"}</span>
+          {/* Blacklist & Open Ports */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {results.blacklists && results.blacklists.length > 0 && (
+              <div className="tactical-card space-y-4">
+                <h3 className="flex items-center gap-3 text-white font-sans text-lg tracking-wider">
+                  <ShieldAlert className="size-5 text-cyber-red" /> REPUTASI_DNSBL
+                </h3>
+                <div className="space-y-2 font-mono text-xs">
+                  {results.blacklists.map((b) => (
+                    <div key={b.provider} className="flex justify-between items-center bg-black/50 p-3 border border-cyber-border">
+                      <span className="text-gray-300">{b.provider}</span>
+                      <span className={`font-bold flex items-center gap-1.5 ${b.listed ? "text-cyber-red" : "text-green-500"}`}>
+                        {b.listed ? <ShieldAlert className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
+                        {b.listed ? "LISTED" : "CLEAN"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">LINTANG:</span>
-                <span className="text-white tabular-nums">{results.latitude || "____"}</span>
-              </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">BUJUR:</span>
-                <span className="text-white tabular-nums">{results.longitude || "____"}</span>
-              </div>
-              <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
-                <span className="shrink-0">KODE_POS:</span>
-                <span className="text-white tabular-nums">{results.postal || "____"}</span>
-              </div>
-            </div>
-          </div>
+            )}
 
-          {results.latitude && results.longitude && (
-            <div className="md:col-span-2 tactical-card bg-black h-48 flex items-center justify-center border-dashed group">
-               <div className="text-center space-y-4 relative z-10 transition-transform group-hover:scale-105">
-                  <MapPin className="size-10 mx-auto text-cyber-red animate-pulse" />
-                  <a 
-                      href={`https://www.google.com/maps?q=${results.latitude},${results.longitude}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
-                      className="tactical-btn py-2 text-[9px]"
+            {results.open_ports && results.open_ports.length > 0 && (
+              <div className="tactical-card space-y-4">
+                <h3 className="flex items-center gap-3 text-white font-sans text-lg tracking-wider">
+                  <Network className="size-5 text-cyber-red" /> SERVICE_PORT_PROBE
+                </h3>
+                <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+                  {results.open_ports.map((p) => (
+                    <div
+                      key={p.port}
+                      className={`p-3 border text-center ${
+                        p.open
+                          ? "border-cyber-red bg-cyber-red/10 text-white"
+                          : "border-cyber-border bg-black/40 text-gray-600"
+                      }`}
                     >
-                      TAUTAN_KOORDINAT_SATELIT [EKSTERNAL]
-                  </a>
-               </div>
+                      <div className="font-bold">{p.port}</div>
+                      <div className="text-[9px] uppercase">{p.service}</div>
+                      <div className={`text-[8px] mt-1 ${p.open ? "text-cyber-red" : "text-gray-700"}`}>
+                        {p.open ? "OPEN" : "CLOSED"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {hasCoords && (
+            <div className="tactical-card bg-black p-4 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-white font-sans text-base tracking-wider">
+                  <MapPin className="size-4 text-cyber-red" /> PETA_LOKASI_PERKIRAAN
+                </h3>
+                <a
+                  href={`https://www.google.com/maps?q=${results.latitude},${results.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-cyber-red hover:text-white font-mono text-[10px] uppercase tracking-widest"
+                >
+                  BUKA GOOGLE MAPS ↗
+                </a>
+              </div>
+              <div className="w-full h-64 border border-cyber-border overflow-hidden bg-neutral-950">
+                <iframe
+                  title="IP Location Map"
+                  className="w-full h-full grayscale contrast-125 invert-[0.9] hue-rotate-180"
+                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${Number(results.longitude) - 0.05},${Number(results.latitude) - 0.05},${Number(results.longitude) + 0.05},${Number(results.latitude) + 0.05}&layer=mapnik&marker=${results.latitude},${results.longitude}`}
+                />
+              </div>
             </div>
           )}
         </motion.div>

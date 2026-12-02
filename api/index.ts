@@ -2,281 +2,247 @@ import express from "express";
 import path from "path";
 import axios from "axios";
 import dns from "dns";
+import net from "net";
+import tls from "tls";
 import cors from "cors";
 import { promisify } from "util";
 import crypto from "crypto";
 
 import { initWhatsApp, getBotStatus, resetBot } from "./whatsapp.js";
 import { initTelegramBot, getTelegramBotStatus, resetTelegramBot } from "./telegram.js";
-
-const resolveAny = promisify(dns.resolveAny);
+import {
+  scanUsernameSites,
+  isPrivateOrReservedIp,
+  resolvePublicDomain,
+  sanitizeHttpUrl
+} from "./osint.js";
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+
+const resolveMxAsync = promisify(dns.resolveMx);
+const reverseDnsAsync = promisify(dns.reverse);
+const resolve4Async = promisify(dns.resolve4);
 
 app.use(express.json());
-app.use(cors({
-  origin: '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+app.use(
+  cors({
+    origin: "*",
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"]
+  })
+);
 
-app.use((req, res, next) => {
+app.use((req, _res, next) => {
   console.log(`[DEBUG] Backend received: ${req.method} ${req.url}`);
   next();
 });
 
 // API Routes
-app.get("/api/health", (req, res) => {
+app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
-// WhatsApp Bot Routes
-app.get("/api/whatsapp/status", (req, res) => {
+// WhatsApp Bot Routes (untouched behavior)
+app.get("/api/whatsapp/status", (_req, res) => {
   res.json(getBotStatus());
 });
 
-app.post("/api/whatsapp/start", (req, res) => {
+app.post("/api/whatsapp/start", (_req, res) => {
   initWhatsApp();
   res.json({ success: true, message: "WhatsApp bot initializing..." });
 });
 
-app.post("/api/whatsapp/reset", (req, res) => {
-  resetBot();
+app.post("/api/whatsapp/reset", async (_req, res) => {
+  await resetBot();
   res.json({ success: true, message: "WhatsApp bot stopped/reset." });
 });
 
-// Telegram Bot Routes
-app.get("/api/telegram/status", (req, res) => {
+// Telegram Bot Routes (untouched behavior)
+app.get("/api/telegram/status", (_req, res) => {
   res.json(getTelegramBotStatus());
 });
 
-app.post("/api/telegram/start", (req, res) => {
-  const { token } = req.body;
-  if (!token) {
-    return res.status(400).json({ success: false, message: "Token is required" });
+app.post("/api/telegram/start", async (req, res) => {
+  const { token } = req.body ?? {};
+  if (!token || typeof token !== "string" || !token.trim()) {
+    return res.status(400).json({ success: false, error: "Token bot wajib diisi." });
   }
-  initTelegramBot(token);
-  res.json({ success: true, message: "Telegram bot starting..." });
+  const result = await initTelegramBot(token);
+  if (!result.success) {
+    return res.status(400).json({ success: false, error: result.error || "Gagal memulai bot Telegram." });
+  }
+  res.json({
+    success: true,
+    message: "Telegram bot active.",
+    botUsername: result.botUsername
+  });
 });
 
-app.post("/api/telegram/reset", (req, res) => {
-  resetTelegramBot();
+app.post("/api/telegram/reset", async (_req, res) => {
+  await resetTelegramBot();
   res.json({ success: true, message: "Telegram bot stopped/reset." });
 });
 
-// Username Search
-app.post("/api/osint/username", async (req, res) => {
-  const { username } = req.body;
-  if (!username) return res.status(400).json({ error: "Username is required" });
+function sanitizeDomain(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    .split("?")[0]
+    .split(":")[0]
+    .toLowerCase();
+}
 
-  const sites = [
-    { 
-      name: "Instagram", 
-      url: `https://www.instagram.com/${username}/`, 
-      type: "custom", 
-      check: (res: any, content: string, finalUrl: string) => 
-        res.status === 200 && 
-        !content.includes("page not found") && 
-        !content.includes("halaman ini tidak tersedia") && 
-        !finalUrl.includes("login")
-    },
-    { 
-      name: "TikTok", 
-      url: `https://www.tiktok.com/@${username}`, 
-      type: "custom", 
-      check: (res: any, content: string) => 
-        (res.status === 200 || res.status === 301 || res.status === 302) && 
-        !content.includes("couldn't find this account") && 
-        !content.includes("404")
-    },
-    { 
-      name: "Twitter (X)", 
-      url: `https://twitter.com/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string, finalUrl: string) => 
-        (res.status === 200 && !content.includes("this account doesn’t exist")) || 
-        finalUrl.includes(username) 
-    },
-    { 
-      name: "Facebook", 
-      url: `https://www.facebook.com/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string, finalUrl: string) => 
-        res.status === 200 && !content.includes("This page isn't available") && !finalUrl.includes("login")
-    },
-    { 
-      name: "YouTube", 
-      url: `https://www.youtube.com/@${username}`, 
-      type: "custom",
-      check: (res: any, content: string) => 
-        res.status === 200 && !content.includes("404 Not Found") && !content.includes("This page isn't available")
-    },
-    { name: "GitHub", url: `https://github.com/${username}`, type: "status" },
-    { 
-      name: "Telegram", 
-      url: `https://t.me/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string) => 
-        res.status === 200 && !content.includes('<meta property="og:title" content="Telegram: Contact">')
-    },
-    { name: "Reddit", url: `https://www.reddit.com/user/${username}/about.json`, type: "json" },
-    { name: "Pinterest", url: `https://www.pinterest.com/${username}/`, type: "status" },
-    { name: "Spotify", url: `https://open.spotify.com/user/${username}`, type: "status" },
-    { name: "SoundCloud", url: `https://soundcloud.com/${username}`, type: "status" },
-    { name: "Quora", url: `https://www.quora.com/profile/${username}`, type: "status" },
-    { 
-      name: "LinkedIn", 
-      url: `https://www.linkedin.com/in/${username}/`, 
-      type: "custom", 
-      check: (res: any, content: string, finalUrl: string) => 
-        res.status === 200 && !finalUrl.includes("authwall") && !finalUrl.includes("login")
-    },
-    { 
-      name: "Twitch", 
-      url: `https://www.twitch.tv/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string) => 
-        res.status === 200 && content.includes(`"${username}"`)
-    },
-    { name: "Wikipedia", url: `https://en.wikipedia.org/wiki/User:${username}`, type: "status" },
-    { name: "Snapchat", url: `https://www.snapchat.com/add/${username}`, type: "status" },
-    { name: "Behance", url: `https://www.behance.net/${username}`, type: "status" },
-    { name: "Dribbble", url: `https://dribbble.com/${username}`, type: "status" },
-    { name: "Linktree", url: `https://linktr.ee/${username}`, type: "status" },
-    { name: "Roblox", url: `https://www.roblox.com/user.aspx?username=${username}`, type: "status" },
-    { name: "Wattpad", url: `https://www.wattpad.com/user/${username}`, type: "status" },
-    { name: "Medium", url: `https://medium.com/@${username}`, type: "status" },
-    { name: "Dev.to", url: `https://dev.to/${username}`, type: "status" },
-    { name: "HackerNews", url: `https://news.ycombinator.com/user?id=${username}`, type: "text", errorText: "No such user" },
-    { name: "WordPress", url: `https://${username}.wordpress.com/`, type: "status" },
-    { name: "Blogger", url: `https://${username}.blogspot.com/`, type: "status" },
-    { name: "Tumblr", url: `https://${username}.tumblr.com/`, type: "status" },
-    { 
-      name: "Tokopedia", 
-      url: `https://www.tokopedia.com/${username}`, 
-      type: "status" 
-    },
-    { name: "Bukalapak", url: `https://www.bukalapak.com/u/${username}`, type: "status" },
-    { 
-      name: "Kaskus", 
-      url: `https://www.kaskus.co.id/profile/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string) => 
-        res.status === 200 && !content.includes("halaman tidak ditemukan") && !content.includes("Not Found")
-    },
-    { name: "GitLab", url: `https://gitlab.com/${username}`, type: "status" },
-    { 
-      name: "Steam", 
-      url: `https://steamcommunity.com/id/${username}`, 
-      type: "custom", 
-      check: (res: any, content: string) => 
-        res.status === 200 && !content.includes("The specified profile could not be found")
-    },
-    { name: "MyAnimeList", url: `https://myanimelist.net/profile/${username}`, type: "status" },
-    { name: "Last.fm", url: `https://www.last.fm/user/${username}`, type: "status" },
-    { name: "Ask.fm", url: `https://ask.fm/${username}`, type: "status" },
-    { name: "DeviantArt", url: `https://www.deviantart.com/${username}`, type: "status" },
-    { name: "Vimeo", url: `https://vimeo.com/${username}`, type: "status" },
-    { name: "Patreon", url: `https://www.patreon.com/${username}`, type: "status" },
-    { name: "Fiverr", url: `https://www.fiverr.com/${username}`, type: "status" },
-    { name: "Flickr", url: `https://www.flickr.com/people/${username}/`, type: "status" }
-  ];
-
-  const scan = async (site: any) => {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); 
-
-      const response = await axios.get(site.url, { 
-        signal: controller.signal,
-        headers: { 
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.5',
-        },
-        maxRedirects: 5,
-        validateStatus: (status) => status < 500 // Handle 404s cleanly instead of throwing
-      });
-      clearTimeout(timeoutId);
-
-      let exists = false;
-      const content = String(response.data);
-      const finalUrl = response.request?.res?.responseUrl ? response.request.res.responseUrl.toString() : site.url;
-
-      if (site.type === "status") {
-        exists = response.status === 200;
-        // Generic redirect check for status checks: if it redirects to a generic login or home page, it's likely not found
-        if (exists && finalUrl !== site.url && !finalUrl.toLowerCase().includes(username.toLowerCase())) {
-           exists = false;
-        }
-      } else if (site.type === "json") {
-        exists = response.status === 200 && !response.data?.error;
-      } else if (site.type === "text") {
-        exists = response.status === 200 && !content.includes(site.errorText);
-      } else if (site.type === "custom") {
-        exists = site.check(response, content, finalUrl);
-      }
-
-      return { name: site.name, url: site.url, exists };
-    } catch (error: any) {
-      // Return false instead of throwing so Promise.all completes
-      return { name: site.name, url: site.url, exists: false };
-    }
+function probePort(ip: string, port: number, timeoutMs = 1200): Promise<{ port: number; service: string; open: boolean }> {
+  const serviceMap: Record<number, string> = {
+    21: "FTP",
+    22: "SSH",
+    25: "SMTP",
+    53: "DNS",
+    80: "HTTP",
+    443: "HTTPS",
+    3306: "MySQL",
+    3389: "RDP",
+    8080: "HTTP-ALT"
   };
 
-  const results = await Promise.all(sites.map(scan));
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const finish = (open: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve({ port, service: serviceMap[port] || "TCP", open });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+    socket.connect(port, ip);
+  });
+}
+
+async function checkDnsBlacklists(ip: string) {
+  if (!net.isIPv4(ip) || isPrivateOrReservedIp(ip)) return [];
+  const reversed = ip.split(".").reverse().join(".");
+  const zones = [
+    { zone: "zen.spamhaus.org", name: "Spamhaus ZEN" },
+    { zone: "bl.spamcop.net", name: "SpamCop" },
+    { zone: "b.barracudacentral.org", name: "Barracuda" }
+  ];
+
+  return Promise.all(
+    zones.map(async (item) => {
+      try {
+        const result = await Promise.race([
+          resolve4Async(`${reversed}.${item.zone}`),
+          new Promise<string[]>((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000))
+        ]);
+        return { provider: item.name, listed: Array.isArray(result) && result.length > 0 };
+      } catch {
+        return { provider: item.name, listed: false };
+      }
+    })
+  );
+}
+
+// Username Search
+app.post("/api/osint/username", async (req, res) => {
+  const { username } = req.body ?? {};
+  if (!username || typeof username !== "string" || !username.trim()) {
+    return res.status(400).json({ error: "Username is required" });
+  }
+
+  const results = await scanUsernameSites(username);
   res.json(results);
 });
 
-// IP Geolocation
+// Advanced IP Intelligence
 app.get("/api/osint/ip/:ip", async (req, res) => {
-  const { ip } = req.params;
+  const ip = req.params.ip.trim();
+  if (!net.isIP(ip)) {
+    return res.status(400).json({ error: "INVALID_IP_FORMAT" });
+  }
+
+  const isPublic = !isPrivateOrReservedIp(ip);
+  const encodedIp = encodeURIComponent(ip);
+
   try {
-    const response = await axios.get(`https://ipapi.co/${ip}/json/`, { timeout: 5000 });
-    
-    if (response.data.error) {
-      throw new Error(response.data.reason || "IP resolution failed");
+    const [geoPrimary, geoFallback, reverseDns, blacklists, openPorts] = await Promise.allSettled([
+      axios.get(`https://ipapi.co/${encodedIp}/json/`, { timeout: 5000 }),
+      axios.get(
+        `http://ip-api.com/json/${encodedIp}?fields=status,message,continent,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting,query`,
+        { timeout: 4000 }
+      ),
+      isPublic ? reverseDnsAsync(ip) : Promise.resolve([]),
+      isPublic ? checkDnsBlacklists(ip) : Promise.resolve([]),
+      isPublic
+        ? Promise.all([21, 22, 25, 53, 80, 443, 3306, 3389, 8080].map((p) => probePort(ip, p)))
+        : Promise.resolve([])
+    ]);
+
+    const pData = geoPrimary.status === "fulfilled" && !geoPrimary.value.data?.error ? geoPrimary.value.data : null;
+    const fData =
+      geoFallback.status === "fulfilled" && geoFallback.value.data?.status === "success"
+        ? geoFallback.value.data
+        : null;
+
+    if (!pData && !fData) {
+      return res.status(502).json({ error: "NODE_CONN_TIMEOUT" });
     }
 
-    const data = {
-      ip: response.data.ip,
-      city: response.data.city,
-      region: response.data.region,
-      country_name: response.data.country_name,
-      latitude: response.data.latitude,
-      longitude: response.data.longitude,
-      org: response.data.org,
-      timezone: response.data.timezone,
-      postal: response.data.postal
-    };
-    res.json(data);
-  } catch (error: any) {
-    try {
-      const response = await axios.get(`http://ip-api.com/json/${ip}`, { timeout: 3000 });
-      const data = {
-        ip: response.data.query,
-        city: response.data.city,
-        region: response.data.regionName,
-        country_name: response.data.country,
-        latitude: response.data.lat,
-        longitude: response.data.lon,
-        org: response.data.isp || response.data.org,
-        timezone: response.data.timezone,
-        postal: response.data.zip
-      };
-      return res.json(data);
-    } catch (e) {
-      res.status(500).json({ error: "NODE_CONN_TIMEOUT" });
+    const rdns = reverseDns.status === "fulfilled" && Array.isArray(reverseDns.value) ? reverseDns.value : [];
+    if (rdns.length === 0 && fData?.reverse) {
+      rdns.push(fData.reverse);
     }
+
+    res.json({
+      ip: pData?.ip || fData?.query || ip,
+      city: pData?.city || fData?.city || "",
+      region: pData?.region || fData?.regionName || "",
+      country_name: pData?.country_name || fData?.country || "",
+      country_code: pData?.country_code || fData?.countryCode || "",
+      continent: fData?.continent || "",
+      latitude: pData?.latitude ?? fData?.lat ?? null,
+      longitude: pData?.longitude ?? fData?.lon ?? null,
+      org: pData?.org || fData?.org || fData?.isp || "",
+      isp: fData?.isp || pData?.org || "",
+      asn: pData?.asn || (fData?.as ? String(fData.as).split(" ")[0] : ""),
+      asname: fData?.asname || fData?.as || "",
+      timezone: pData?.timezone || fData?.timezone || "",
+      postal: pData?.postal || fData?.zip || "",
+      is_public: isPublic,
+      is_proxy: Boolean(fData?.proxy),
+      is_hosting: Boolean(fData?.hosting),
+      is_mobile: Boolean(fData?.mobile),
+      reverse_dns: rdns,
+      blacklists: blacklists.status === "fulfilled" ? blacklists.value : [],
+      open_ports: openPorts.status === "fulfilled" ? openPorts.value : []
+    });
+  } catch {
+    res.status(500).json({ error: "NODE_CONN_TIMEOUT" });
   }
 });
 
 // DNS Lookup
 app.get("/api/osint/dns/:domain", async (req, res) => {
-  const { domain } = req.params;
+  const domain = sanitizeDomain(req.params.domain);
+  if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+    return res.status(400).json({ error: "INVALID_DOMAIN_FORMAT" });
+  }
+
   try {
-    const types: (keyof typeof dns)[] = ["resolve4", "resolve6", "resolveMx", "resolveTxt", "resolveNs", "resolveCname"];
+    const types: (keyof typeof dns)[] = [
+      "resolve4",
+      "resolve6",
+      "resolveMx",
+      "resolveTxt",
+      "resolveNs",
+      "resolveCname"
+    ];
     const results = await Promise.all(
       types.map(async (type) => {
         try {
@@ -286,138 +252,1278 @@ app.get("/api/osint/dns/:domain", async (req, res) => {
           if (Array.isArray(data)) {
             return data.map((val: any) => ({
               type: typeLabel === "4" ? "A" : typeLabel === "6" ? "AAAA" : typeLabel,
-              value: typeof val === 'string' ? val : JSON.stringify(val)
+              value: typeof val === "string" ? val : JSON.stringify(val)
             }));
           }
           return [];
-        } catch (e) {
+        } catch {
           return [];
         }
       })
     );
-    
+
     const flatResults = results.flat();
     if (flatResults.length === 0) {
       const lookup = promisify(dns.lookup);
       const { address } = await lookup(domain);
-      return res.json([{ type: 'A', value: address }]);
+      return res.json([{ type: "A", value: address }]);
     }
 
     res.json(flatResults);
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: "DNS_UNRESOLVABLE_OR_TIMEOUT" });
   }
 });
 
-// WHOIS
+// WHOIS / RDAP
 app.get("/api/osint/whois/:domain", async (req, res) => {
-  const { domain } = req.params;
-  try {
-    const providers = [
-      `https://rdap.org/domain/${domain}`,
-      `https://whoisjs.com/api/v1/whois?domain=${domain}`
-    ];
+  const domain = sanitizeDomain(req.params.domain);
+  if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+    return res.status(400).json({ error: "INVALID_DOMAIN_FORMAT" });
+  }
 
-    for (const url of providers) {
-      try {
-        const response = await axios.get(url, { timeout: 15000 });
-        if (response.data && Object.keys(response.data).length > 0) {
-          return res.json(response.data);
+  const encodedDomain = encodeURIComponent(domain);
+  const providers = [
+    `https://rdap.org/domain/${encodedDomain}`,
+    `https://whoisjs.com/api/v1/whois?domain=${encodedDomain}`
+  ];
+
+  for (const url of providers) {
+    try {
+      const response = await axios.get(url, { timeout: 15000 });
+      if (response.data && Object.keys(response.data).length > 0) {
+        return res.json(response.data);
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  res.status(500).json({ error: "REGISTRY_TIMEOUT_OR_BLOCKED" });
+});
+
+function inspectTlsCertificate(domain: string, resolvedIp: string): Promise<any> {
+  return new Promise((resolve) => {
+    const socket = tls.connect(
+      {
+        host: resolvedIp,
+        port: 443,
+        servername: domain,
+        rejectUnauthorized: false
+      },
+      () => {
+        try {
+          const cert = socket.getPeerCertificate(true);
+          const protocol = socket.getProtocol();
+          const cipher = socket.getCipher();
+          if (!cert || Object.keys(cert).length === 0) {
+            socket.end();
+            return resolve(null);
+          }
+
+          const validToDate = cert.valid_to ? new Date(cert.valid_to) : null;
+          const daysRemaining =
+            validToDate && !Number.isNaN(validToDate.getTime())
+              ? Math.floor((validToDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+              : null;
+
+          const sans = cert.subjectaltname
+            ? cert.subjectaltname
+                .split(",")
+                .map((s) => s.trim().replace(/^DNS:/i, ""))
+                .slice(0, 30)
+            : [];
+
+          socket.end();
+          resolve({
+            subject: cert.subject?.CN || domain,
+            issuer: cert.issuer?.O || cert.issuer?.CN || "Unknown",
+            validFrom: cert.valid_from || null,
+            validTo: cert.valid_to || null,
+            daysRemaining,
+            authorized: socket.authorized,
+            protocol: protocol || null,
+            cipher: cipher?.name || null,
+            serialNumber: cert.serialNumber || null,
+            sans
+          });
+        } catch {
+          socket.destroy();
+          resolve(null);
         }
-      } catch (e) {
-        continue;
+      }
+    );
+
+    socket.setTimeout(5000);
+    socket.on("timeout", () => {
+      socket.destroy();
+      resolve(null);
+    });
+    socket.on("error", () => {
+      socket.destroy();
+      resolve(null);
+    });
+  });
+}
+
+// Advanced Domain Intelligence (SSL, HTTP Security Headers, Subdomains via crt.sh, robots.txt/security.txt)
+app.get("/api/osint/domain-intel/:domain", async (req, res) => {
+  const domain = sanitizeDomain(req.params.domain);
+  if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+    return res.status(400).json({ error: "INVALID_DOMAIN_FORMAT" });
+  }
+
+  const resolvedIp = await resolvePublicDomain(domain);
+  if (!resolvedIp) {
+    return res.status(400).json({ error: "DOMAIN_UNRESOLVABLE_OR_PRIVATE" });
+  }
+
+  const [sslRes, httpRes, crtRes, robotsRes, secTxtRes] = await Promise.allSettled([
+    inspectTlsCertificate(domain, resolvedIp),
+    axios.get(`https://${domain}/`, {
+      timeout: 6000,
+      maxRedirects: 3,
+      validateStatus: () => true,
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; JST-OSINT/1.0)" }
+    }),
+    axios.get(`https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&output=json`, {
+      timeout: 8000,
+      headers: { Accept: "application/json" }
+    }),
+    axios.get(`https://${domain}/robots.txt`, { timeout: 4000, validateStatus: () => true }),
+    axios.get(`https://${domain}/.well-known/security.txt`, { timeout: 4000, validateStatus: () => true })
+  ]);
+
+  let httpInfo: any = null;
+  if (httpRes.status === "fulfilled") {
+    const headers = httpRes.value.headers || {};
+    const headerChecklist = [
+      { key: "strict-transport-security", label: "HSTS", present: Boolean(headers["strict-transport-security"]), value: headers["strict-transport-security"] || null },
+      { key: "content-security-policy", label: "CSP", present: Boolean(headers["content-security-policy"]), value: headers["content-security-policy"] || null },
+      { key: "x-frame-options", label: "X-Frame-Options", present: Boolean(headers["x-frame-options"]), value: headers["x-frame-options"] || null },
+      { key: "x-content-type-options", label: "X-Content-Type-Options", present: Boolean(headers["x-content-type-options"]), value: headers["x-content-type-options"] || null },
+      { key: "referrer-policy", label: "Referrer-Policy", present: Boolean(headers["referrer-policy"]), value: headers["referrer-policy"] || null },
+      { key: "permissions-policy", label: "Permissions-Policy", present: Boolean(headers["permissions-policy"]), value: headers["permissions-policy"] || null }
+    ];
+    const presentCount = headerChecklist.filter((h) => h.present).length;
+    httpInfo = {
+      statusCode: httpRes.value.status,
+      finalUrl: httpRes.value.request?.res?.responseUrl || `https://${domain}/`,
+      server: headers["server"] || null,
+      poweredBy: headers["x-powered-by"] || null,
+      securityScore: Math.round((presentCount / headerChecklist.length) * 100),
+      securityHeaders: headerChecklist
+    };
+  }
+
+  let subdomains: string[] = [];
+  if (crtRes.status === "fulfilled" && Array.isArray(crtRes.value.data)) {
+    const subSet = new Set<string>();
+    for (const entry of crtRes.value.data) {
+      const nameVal = String(entry?.name_value || "");
+      for (const line of nameVal.split("\n")) {
+        const cleaned = line.trim().toLowerCase().replace(/^\*\./, "");
+        if (cleaned && cleaned.endsWith(domain) && cleaned !== domain) {
+          subSet.add(cleaned);
+        }
+      }
+      if (subSet.size >= 100) break;
+    }
+    subdomains = Array.from(subSet).sort();
+  }
+
+  let robotsDisallow: string[] = [];
+  let sitemaps: string[] = [];
+  if (robotsRes.status === "fulfilled" && robotsRes.value.status === 200 && typeof robotsRes.value.data === "string") {
+    const lines = robotsRes.value.data.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^disallow:/i.test(trimmed)) {
+        const val = trimmed.replace(/^disallow:\s*/i, "").trim();
+        if (val) robotsDisallow.push(val);
+      } else if (/^sitemap:/i.test(trimmed)) {
+        const val = trimmed.replace(/^sitemap:\s*/i, "").trim();
+        if (val) sitemaps.push(val);
       }
     }
-    
-    res.status(500).json({ error: "REGISTRY_TIMEOUT_OR_BLOCKED" });
-  } catch (error) {
-    res.status(500).json({ error: "REGISTRY_TIMEOUT_OR_BLOCKED" });
+    robotsDisallow = Array.from(new Set(robotsDisallow)).slice(0, 30);
+    sitemaps = Array.from(new Set(sitemaps)).slice(0, 10);
+  }
+
+  const securityTxt =
+    secTxtRes.status === "fulfilled" &&
+    secTxtRes.value.status === 200 &&
+    typeof secTxtRes.value.data === "string" &&
+    secTxtRes.value.data.toLowerCase().includes("contact:")
+      ? secTxtRes.value.data.slice(0, 1000)
+      : null;
+
+  res.json({
+    domain,
+    resolvedIp,
+    ssl: sslRes.status === "fulfilled" ? sslRes.value : null,
+    http: httpInfo,
+    subdomains,
+    robotsDisallow,
+    sitemaps,
+    securityTxt
+  });
+});
+
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com",
+  "guerrillamail.com",
+  "10minutemail.com",
+  "tempmail.com",
+  "temp-mail.org",
+  "yopmail.com",
+  "throwawaymail.com",
+  "trashmail.com",
+  "getnada.com",
+  "sharklasers.com",
+  "maildrop.cc",
+  "mohmal.com",
+  "dispostable.com",
+  "fakeinbox.com"
+]);
+
+function detectEmailProvider(domain: string, mxHosts: string[]): string {
+  const joined = [domain, ...mxHosts].join(" ").toLowerCase();
+  if (joined.includes("google.com") || joined.includes("gmail.com") || joined.includes("googlemail.com")) return "Google / Gmail";
+  if (joined.includes("outlook.com") || joined.includes("protection.outlook.com") || joined.includes("hotmail") || joined.includes("live.com")) return "Microsoft 365 / Outlook";
+  if (joined.includes("yahoodns.net") || joined.includes("yahoo")) return "Yahoo Mail";
+  if (joined.includes("protonmail") || joined.includes("proton.ch") || domain === "pm.me" || domain === "proton.me") return "Proton Mail";
+  if (joined.includes("icloud.com") || joined.includes("me.com")) return "Apple iCloud";
+  if (joined.includes("zoho")) return "Zoho Mail";
+  if (joined.includes("yandex")) return "Yandex Mail";
+  return mxHosts.length > 0 ? "Custom Mail Server" : "Tidak Terverifikasi";
+}
+
+// Advanced Email Intelligence
+app.get("/api/osint/email/:email", async (req, res) => {
+  const email = req.params.email.trim();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: "Format email tidak valid." });
+  }
+
+  const domain = email.split("@")[1].toLowerCase();
+  const encodedEmail = encodeURIComponent(email);
+  const emailHash = crypto.createHash("md5").update(email.toLowerCase()).digest("hex");
+
+  const [mxRes, gravatarRes, analyticsRes, checkEmailRes, githubRes, pgpRes] = await Promise.allSettled([
+    resolveMxAsync(domain),
+    axios.get(`https://en.gravatar.com/${emailHash}.json`, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      timeout: 5000
+    }),
+    axios.get(`https://api.xposedornot.com/v1/breach-analytics?email=${encodedEmail}`, {
+      timeout: 12000,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/123.0.0.0 Safari/537.36",
+        Accept: "application/json"
+      }
+    }),
+    axios.get(`https://api.xposedornot.com/v1/check-email/${encodedEmail}`, {
+      timeout: 12000,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/123.0.0.0 Safari/537.36",
+        Accept: "application/json"
+      }
+    }),
+    axios.get(`https://api.github.com/search/users?q=${encodeURIComponent(`${email} in:email`)}`, {
+      timeout: 5000,
+      headers: { "User-Agent": "JST-OSINT", Accept: "application/vnd.github+json" }
+    }),
+    axios.get(`https://keys.openpgp.org/vks/v1/by-email/${encodedEmail}`, {
+      timeout: 4000,
+      validateStatus: (s) => s < 500
+    })
+  ]);
+
+  const mxRecords =
+    mxRes.status === "fulfilled" && Array.isArray(mxRes.value)
+      ? mxRes.value.sort((a, b) => a.priority - b.priority).map((m) => `${m.exchange} (prio ${m.priority})`)
+      : [];
+  const mxHosts = mxRes.status === "fulfilled" && Array.isArray(mxRes.value) ? mxRes.value.map((m) => m.exchange) : [];
+
+  const gravatar =
+    gravatarRes.status === "fulfilled" && gravatarRes.value.data?.entry?.length > 0
+      ? gravatarRes.value.data.entry[0]
+      : null;
+
+  let breaches: string[] = [];
+  let breachDetails: any[] = [];
+  let riskScore: number | null = null;
+  let riskLabel: string | null = null;
+
+  if (analyticsRes.status === "fulfilled" && analyticsRes.value.data) {
+    const aData = analyticsRes.value.data;
+    const exposedDetails = aData?.ExposedBreaches?.breaches_details;
+    if (Array.isArray(exposedDetails)) {
+      breachDetails = exposedDetails.map((b: any) => ({
+        name: b.breach || b.domain || "Unknown",
+        domain: b.domain || "",
+        date: b.xposed_date || "",
+        records: b.xposed_records || 0,
+        dataClasses: b.xposed_data || "",
+        industry: b.industry || "",
+        passwordRisk: b.password_risk || "",
+        details: b.details || ""
+      }));
+      breaches = breachDetails.map((b) => b.name);
+    }
+    const risk = aData?.BreachMetrics?.risk?.[0];
+    if (risk) {
+      riskScore = risk.risk_score ?? null;
+      riskLabel = risk.risk_label ?? null;
+    }
+  }
+
+  if (breaches.length === 0 && checkEmailRes.status === "fulfilled" && checkEmailRes.value.data?.breaches) {
+    breaches = Array.isArray(checkEmailRes.value.data.breaches)
+      ? checkEmailRes.value.data.breaches.flat()
+      : [];
+  }
+
+  let githubProfile: any = null;
+  if (githubRes.status === "fulfilled" && githubRes.value.data?.items?.length > 0) {
+    const gh = githubRes.value.data.items[0];
+    githubProfile = {
+      login: gh.login,
+      avatarUrl: sanitizeHttpUrl(gh.avatar_url),
+      profileUrl: sanitizeHttpUrl(gh.html_url)
+    };
+  }
+
+  const pgpKeyFound =
+    pgpRes.status === "fulfilled" &&
+    pgpRes.value.status === 200 &&
+    typeof pgpRes.value.data === "string" &&
+    pgpRes.value.data.includes("BEGIN PGP PUBLIC KEY BLOCK");
+
+  res.json({
+    breaches,
+    breachDetails,
+    riskScore,
+    riskLabel,
+    gravatar,
+    githubProfile,
+    pgpKeyFound,
+    validation: {
+      domain,
+      hasMx: mxRecords.length > 0,
+      mxRecords,
+      isDisposable: DISPOSABLE_DOMAINS.has(domain),
+      provider: detectEmailProvider(domain, mxHosts)
+    }
+  });
+});
+
+// Live Social Intelligence (GitHub, Reddit, HackerNews, Telegram/YouTube metadata)
+app.post("/api/osint/social", async (req, res) => {
+  const raw = req.body?.username;
+  if (!raw || typeof raw !== "string" || !raw.trim()) {
+    return res.status(400).json({ error: "Username is required" });
+  }
+  const username = raw.trim().replace(/^@+/, "");
+  const encoded = encodeURIComponent(username);
+
+  const [ghUserRes, ghReposRes, redditAboutRes, redditCommentsRes, hnRes, tgRes] = await Promise.allSettled([
+    axios.get(`https://api.github.com/users/${encoded}`, {
+      timeout: 5000,
+      headers: { "User-Agent": "JST-OSINT", Accept: "application/vnd.github+json" }
+    }),
+    axios.get(`https://api.github.com/users/${encoded}/repos?sort=updated&per_page=5`, {
+      timeout: 5000,
+      headers: { "User-Agent": "JST-OSINT", Accept: "application/vnd.github+json" }
+    }),
+    axios.get(`https://www.reddit.com/user/${encoded}/about.json`, {
+      timeout: 5000,
+      headers: { "User-Agent": "JST-OSINT/1.0" }
+    }),
+    axios.get(`https://www.reddit.com/user/${encoded}/comments.json?limit=5`, {
+      timeout: 5000,
+      headers: { "User-Agent": "JST-OSINT/1.0" }
+    }),
+    axios.get(`https://hacker-news.firebaseio.com/v0/user/${encoded}.json`, { timeout: 5000 }),
+    axios.get(`https://t.me/${encoded}`, {
+      timeout: 5000,
+      headers: { "User-Agent": "Mozilla/5.0" }
+    })
+  ]);
+
+  let github: any = null;
+  if (ghUserRes.status === "fulfilled" && ghUserRes.value.data?.login) {
+    const u = ghUserRes.value.data;
+    const repos =
+      ghReposRes.status === "fulfilled" && Array.isArray(ghReposRes.value.data)
+        ? ghReposRes.value.data.map((r: any) => ({
+            name: r.name,
+            url: sanitizeHttpUrl(r.html_url),
+            description: r.description,
+            stars: r.stargazers_count,
+            language: r.language,
+            updatedAt: r.updated_at
+          }))
+        : [];
+    github = {
+      login: u.login,
+      name: u.name,
+      bio: u.bio,
+      location: u.location,
+      company: u.company,
+      blog: sanitizeHttpUrl(u.blog),
+      followers: u.followers,
+      following: u.following,
+      publicRepos: u.public_repos,
+      createdAt: u.created_at,
+      avatar: sanitizeHttpUrl(u.avatar_url),
+      url: sanitizeHttpUrl(u.html_url),
+      repos
+    };
+  }
+
+  let reddit: any = null;
+  if (redditAboutRes.status === "fulfilled" && redditAboutRes.value.data?.data?.name) {
+    const rd = redditAboutRes.value.data.data;
+    const comments =
+      redditCommentsRes.status === "fulfilled" && Array.isArray(redditCommentsRes.value.data?.data?.children)
+        ? redditCommentsRes.value.data.data.children.map((c: any) => ({
+            subreddit: c.data?.subreddit,
+            body: String(c.data?.body || "").slice(0, 220),
+            score: c.data?.score ?? 0,
+            permalink: sanitizeHttpUrl(`https://www.reddit.com${c.data?.permalink || ""}`)
+          }))
+        : [];
+    reddit = {
+      name: rd.name,
+      totalKarma: rd.total_karma ?? 0,
+      createdUtc: rd.created_utc,
+      avatar: sanitizeHttpUrl(rd.icon_img?.split("?")[0]),
+      url: `https://www.reddit.com/user/${encoded}`,
+      recentComments: comments
+    };
+  }
+
+  let hackerNews: any = null;
+  if (hnRes.status === "fulfilled" && hnRes.value.data?.id) {
+    const hn = hnRes.value.data;
+    hackerNews = {
+      id: hn.id,
+      karma: hn.karma ?? 0,
+      created: hn.created,
+      about: hn.about ? String(hn.about).replace(/<[^>]+>/g, " ").slice(0, 260) : null,
+      url: `https://news.ycombinator.com/user?id=${encoded}`
+    };
+  }
+
+  let telegram: any = null;
+  if (
+    tgRes.status === "fulfilled" &&
+    typeof tgRes.value.data === "string" &&
+    !tgRes.value.data.includes('<meta property="og:title" content="Telegram: Contact">')
+  ) {
+    const html = tgRes.value.data;
+    const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/i);
+    const descMatch = html.match(/<meta property="og:description" content="([^"]+)"/i);
+    if (titleMatch?.[1]) {
+      telegram = {
+        title: titleMatch[1],
+        description: descMatch?.[1] || "",
+        url: `https://t.me/${encoded}`
+      };
+    }
+  }
+
+  res.json({ username, github, reddit, hackerNews, telegram });
+});
+
+// Live Domain Path Recon for Google Dorker
+app.post("/api/osint/recon", async (req, res) => {
+  const rawDomain = req.body?.domain;
+  if (!rawDomain || typeof rawDomain !== "string") {
+    return res.status(400).json({ error: "Domain target is required" });
+  }
+  const domain = sanitizeDomain(rawDomain);
+  if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+    return res.status(400).json({ error: "Target bukan format domain valid." });
+  }
+
+  const resolvedIp = await resolvePublicDomain(domain);
+  if (!resolvedIp) {
+    return res.status(400).json({ error: "Domain tidak dapat diresolusi atau mengarah ke alamat privat." });
+  }
+
+  const probes = [
+    { path: "/robots.txt", label: "Robots.txt" },
+    { path: "/sitemap.xml", label: "Sitemap XML" },
+    { path: "/.well-known/security.txt", label: "Security.txt" },
+    { path: "/.git/HEAD", label: "Exposed .git/HEAD" },
+    { path: "/.env", label: "Exposed .env" },
+    { path: "/phpinfo.php", label: "PHPInfo" },
+    { path: "/wp-login.php", label: "WordPress Login" },
+    { path: "/admin", label: "Admin Path" }
+  ];
+
+  const probeResults = await Promise.all(
+    probes.map(async (p) => {
+      try {
+        const resp = await axios.get(`https://${domain}${p.path}`, {
+          timeout: 4500,
+          maxRedirects: 2,
+          validateStatus: () => true,
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; JST-OSINT/1.0)" }
+        });
+        const bodyStr = typeof resp.data === "string" ? resp.data : "";
+        let confirmedExposed = false;
+        if (resp.status === 200) {
+          if (p.path === "/.git/HEAD") confirmedExposed = bodyStr.includes("ref: refs/");
+          else if (p.path === "/.env") confirmedExposed = /^[A-Z0-9_]+=/m.test(bodyStr) && !bodyStr.includes("<!DOCTYPE");
+          else if (p.path === "/phpinfo.php") confirmedExposed = bodyStr.includes("PHP Version");
+          else confirmedExposed = true;
+        }
+        return {
+          path: p.path,
+          label: p.label,
+          status: resp.status,
+          accessible: resp.status >= 200 && resp.status < 400,
+          confirmedExposed
+        };
+      } catch {
+        return { path: p.path, label: p.label, status: 0, accessible: false, confirmedExposed: false };
+      }
+    })
+  );
+
+  res.json({ domain, resolvedIp, probes: probeResults });
+});
+
+// NIK Region Lookup (Kemendagri via wilayah.id + emsifa fallback)
+app.get("/api/osint/nik-region/:prov/:city/:dist", async (req, res) => {
+  const { prov, city, dist } = req.params;
+  if (!/^\d{2}$/.test(prov) || !/^\d{2}$/.test(city) || !/^\d{2}$/.test(dist)) {
+    return res.status(400).json({ error: "Format kode wilayah NIK tidak valid." });
+  }
+
+  const kemendagriCity = `${prov}.${city}`;
+  const kemendagriDist = `${prov}.${city}.${dist}`;
+  const bpsCity = `${prov}${city}`;
+  const bpsDistPrefix = `${prov}${city}${dist}`;
+
+  let provName: string | null = null;
+  let cityName: string | null = null;
+  let distName: string | null = null;
+  let source = "fallback";
+
+  // 1. Try Kemendagri-aligned wilayah.id first
+  try {
+    const [pRes, rRes, dRes] = await Promise.allSettled([
+      axios.get("https://wilayah.id/api/provinces.json", { timeout: 5000 }),
+      axios.get(`https://wilayah.id/api/regencies/${prov}.json`, { timeout: 5000 }),
+      axios.get(`https://wilayah.id/api/districts/${kemendagriCity}.json`, { timeout: 5000 })
+    ]);
+
+    if (pRes.status === "fulfilled" && Array.isArray(pRes.value.data?.data)) {
+      const foundProv = pRes.value.data.data.find((p: any) => p.code === prov);
+      if (foundProv?.name) provName = foundProv.name;
+    }
+    if (rRes.status === "fulfilled" && Array.isArray(rRes.value.data?.data)) {
+      const foundCity = rRes.value.data.data.find((r: any) => r.code === kemendagriCity);
+      if (foundCity?.name) cityName = foundCity.name;
+    }
+    if (dRes.status === "fulfilled" && Array.isArray(dRes.value.data?.data)) {
+      const foundDist = dRes.value.data.data.find((d: any) => d.code === kemendagriDist);
+      if (foundDist?.name) {
+        distName = foundDist.name;
+        source = "kemendagri";
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  // 2. Fallback to emsifa.com (handles 7-digit BPS district IDs via startsWith)
+  if (!cityName || !distName) {
+    try {
+      const [eReg, eDist] = await Promise.allSettled([
+        axios.get(`https://www.emsifa.com/api-wilayah-indonesia/api/regencies/${prov}.json`, { timeout: 5000 }),
+        axios.get(`https://www.emsifa.com/api-wilayah-indonesia/api/districts/${bpsCity}.json`, { timeout: 5000 })
+      ]);
+
+      if (!cityName && eReg.status === "fulfilled" && Array.isArray(eReg.value.data)) {
+        const foundCity = eReg.value.data.find((r: any) => r.id === bpsCity);
+        if (foundCity?.name) cityName = foundCity.name;
+      }
+      if (!distName && eDist.status === "fulfilled" && Array.isArray(eDist.value.data)) {
+        const list = eDist.value.data;
+        const foundDist =
+          list.find((d: any) => d.id === bpsDistPrefix || d.id.startsWith(bpsDistPrefix)) ||
+          list[parseInt(dist, 10) - 1];
+        if (foundDist?.name) {
+          distName = foundDist.name;
+          source = source === "kemendagri" ? "kemendagri" : "emsifa";
+        }
+      }
+    } catch {
+      // Ignore fallback error
+    }
+  }
+
+  res.json({
+    provCode: prov,
+    cityCode: city,
+    distCode: dist,
+    provName,
+    cityName,
+    distName,
+    source
+  });
+});
+
+// Helper: TLS Certificate Inspection for a verified public hostname
+function inspectTlsCert(hostname: string): Promise<{
+  issuer: string;
+  subject: string;
+  validFrom: string | null;
+  validTo: string | null;
+  daysRemaining: number | null;
+  authorized: boolean;
+} | null> {
+  return new Promise((resolve) => {
+    const socket = tls.connect(
+      { host: hostname, port: 443, servername: hostname, rejectUnauthorized: false, timeout: 4000 },
+      () => {
+        try {
+          const cert = socket.getPeerCertificate();
+          const authorized = socket.authorized;
+          socket.end();
+          if (!cert || Object.keys(cert).length === 0) {
+            resolve(null);
+            return;
+          }
+          const validToDate = cert.valid_to ? new Date(cert.valid_to) : null;
+          const daysRemaining =
+            validToDate && !Number.isNaN(validToDate.getTime())
+              ? Math.floor((validToDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+              : null;
+          resolve({
+            issuer: String(cert.issuer?.O || cert.issuer?.CN || "Unknown"),
+            subject: String(cert.subject?.CN || hostname),
+            validFrom: cert.valid_from || null,
+            validTo: cert.valid_to || null,
+            daysRemaining,
+            authorized
+          });
+        } catch {
+          socket.destroy();
+          resolve(null);
+        }
+      }
+    );
+    socket.on("timeout", () => {
+      socket.destroy();
+      resolve(null);
+    });
+    socket.on("error", () => {
+      socket.destroy();
+      resolve(null);
+    });
+  });
+}
+
+// URL & Phishing Inspector (Redirect tracer + SSRF-safe hop validation + heuristics)
+app.post("/api/osint/url-inspect", async (req, res) => {
+  const rawInput = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+  if (!rawInput) {
+    return res.status(400).json({ error: "URL target wajib diisi." });
+  }
+
+  const withScheme = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
+  const safeInitial = sanitizeHttpUrl(withScheme);
+  if (!safeInitial) {
+    return res.status(400).json({ error: "Format URL tidak valid. Gunakan protokol HTTP atau HTTPS." });
+  }
+
+  const initialParsed = new URL(safeInitial);
+  if (initialParsed.username || initialParsed.password) {
+    return res.status(400).json({ error: "URL mengandung kredensial tersemat (@) yang tidak diizinkan." });
+  }
+
+  const hops: {
+    step: number;
+    url: string;
+    host: string;
+    resolvedIp: string | null;
+    status: number;
+    server: string | null;
+    location: string | null;
+  }[] = [];
+
+  const visited = new Set<string>();
+  let currentUrl = safeInitial;
+  let finalHtmlTitle: string | null = null;
+  let finalMetaDesc: string | null = null;
+  let hasPasswordForm = false;
+  let formCount = 0;
+  let externalScripts: string[] = [];
+  let blockedReason: string | null = null;
+
+  for (let step = 1; step <= 10; step++) {
+    if (visited.has(currentUrl)) {
+      blockedReason = "Terdeteksi loop redirect berulang.";
+      break;
+    }
+    visited.add(currentUrl);
+
+    const parsed = new URL(currentUrl);
+    if (parsed.username || parsed.password) {
+      blockedReason = "Redirect menuju URL berkredensial (@) diblokir.";
+      break;
+    }
+
+    let resolvedIp: string | null = null;
+    if (net.isIP(parsed.hostname)) {
+      if (isPrivateOrReservedIp(parsed.hostname)) {
+        blockedReason = "Target mengarah ke alamat IP internal/privat (SSRF diblokir).";
+        break;
+      }
+      resolvedIp = parsed.hostname;
+    } else {
+      resolvedIp = await resolvePublicDomain(parsed.hostname);
+      if (!resolvedIp) {
+        blockedReason = `Domain ${parsed.hostname} tidak dapat diresolusi atau mengarah ke IP privat.`;
+        break;
+      }
+    }
+
+    try {
+      const response = await axios.get(currentUrl, {
+        maxRedirects: 0,
+        timeout: 5500,
+        maxContentLength: 512 * 1024,
+        maxBodyLength: 512 * 1024,
+        validateStatus: () => true,
+        responseType: "text",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; JST-URLInspector/1.0)"
+        }
+      });
+
+      const locationRaw = typeof response.headers?.location === "string" ? response.headers.location : null;
+      hops.push({
+        step,
+        url: currentUrl,
+        host: parsed.hostname,
+        resolvedIp,
+        status: response.status,
+        server: typeof response.headers?.server === "string" ? response.headers.server : null,
+        location: locationRaw
+      });
+
+      if (response.status >= 300 && response.status < 400 && locationRaw) {
+        try {
+          const nextParsed = new URL(locationRaw, currentUrl);
+          if (nextParsed.protocol !== "http:" && nextParsed.protocol !== "https:") {
+            blockedReason = `Redirect ke protokol tidak didukung (${nextParsed.protocol}).`;
+            break;
+          }
+          currentUrl = nextParsed.toString();
+          continue;
+        } catch {
+          blockedReason = "Header redirect Location tidak valid.";
+          break;
+        }
+      }
+
+      const contentType = String(response.headers?.["content-type"] || "").toLowerCase();
+      if (contentType.includes("text/html") && typeof response.data === "string") {
+        const html = response.data.slice(0, 250_000);
+        const titleMatch = html.match(/<title[^>]*>([^<]{1,180})<\/title>/i);
+        if (titleMatch?.[1]) finalHtmlTitle = titleMatch[1].trim();
+
+        const descMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,250})["']/i);
+        if (descMatch?.[1]) finalMetaDesc = descMatch[1].trim();
+
+        const forms = html.match(/<form\b/gi);
+        formCount = forms ? forms.length : 0;
+        hasPasswordForm = /<input[^>]+type=["']?password["']?/i.test(html);
+
+        const scriptMatches = Array.from(html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi));
+        const extSet = new Set<string>();
+        for (const m of scriptMatches) {
+          try {
+            const sUrl = new URL(m[1], currentUrl);
+            if (sUrl.hostname !== parsed.hostname) {
+              extSet.add(sUrl.hostname);
+            }
+          } catch {
+            // ignore invalid script src
+          }
+        }
+        externalScripts = Array.from(extSet).slice(0, 12);
+      }
+      break;
+    } catch (err: any) {
+      blockedReason = err?.code === "ECONNABORTED" ? "Koneksi timeout saat menghubungi target." : "Gagal menghubungi host target.";
+      break;
+    }
+  }
+
+  if (hops.length === 0 && blockedReason) {
+    return res.status(400).json({ error: blockedReason });
+  }
+
+  const finalHop = hops[hops.length - 1];
+  const finalParsed = new URL(finalHop ? finalHop.url : currentUrl);
+  const finalHost = finalParsed.hostname.toLowerCase();
+
+  const tlsInfo = finalParsed.protocol === "https:" ? await inspectTlsCert(finalHost) : null;
+
+  // Risk & Phishing Heuristics
+  const findings: { severity: "TINGGI" | "SEDANG" | "RENDAH"; label: string; detail: string }[] = [];
+  let riskScore = 0;
+
+  if (finalParsed.protocol !== "https:") {
+    riskScore += 20;
+    findings.push({
+      severity: "SEDANG",
+      label: "Koneksi Tanpa HTTPS",
+      detail: "Tujuan akhir menggunakan HTTP tanpa enkripsi TLS."
+    });
+  } else if (tlsInfo && !tlsInfo.authorized) {
+    riskScore += 25;
+    findings.push({
+      severity: "TINGGI",
+      label: "Sertifikat TLS Tidak Terpercaya",
+      detail: "Sertifikat SSL gagal validasi otoritas atau sudah kedaluwarsa."
+    });
+  } else if (tlsInfo && typeof tlsInfo.daysRemaining === "number" && tlsInfo.daysRemaining < 0) {
+    riskScore += 25;
+    findings.push({
+      severity: "TINGGI",
+      label: "Sertifikat SSL Kedaluwarsa",
+      detail: `Sertifikat kedaluwarsa sejak ${Math.abs(tlsInfo.daysRemaining)} hari lalu.`
+    });
+  }
+
+  if (net.isIP(finalHost)) {
+    riskScore += 35;
+    findings.push({
+      severity: "TINGGI",
+      label: "Hostname Berupa Alamat IP",
+      detail: "Tautan mengarah langsung ke alamat IP tanpa nama domain resmi."
+    });
+  }
+
+  if (finalHost.includes("xn--") || /[^\x00-\x7F]/.test(finalHost)) {
+    riskScore += 30;
+    findings.push({
+      severity: "TINGGI",
+      label: "Indikasi IDN Homograph / Punycode",
+      detail: "Domain menggunakan karakter non-ASCII atau punycode (xn--) yang kerap dipakai untuk meniru domain asli."
+    });
+  }
+
+  const dotCount = (finalHost.match(/\./g) || []).length;
+  if (dotCount >= 4) {
+    riskScore += 15;
+    findings.push({
+      severity: "SEDANG",
+      label: "Subdomain Berlebihan",
+      detail: `Struktur hostname memiliki ${dotCount + 1} level subdomain.`
+    });
+  }
+
+  const riskyTlds = [".tk", ".ml", ".ga", ".cf", ".gq", ".zip", ".mov", ".top", ".click", ".xyz"];
+  if (riskyTlds.some((tld) => finalHost.endsWith(tld))) {
+    riskScore += 15;
+    findings.push({
+      severity: "SEDANG",
+      label: "TLD Sering Disalahgunakan",
+      detail: "Ekstensi domain termasuk kategori yang sering dipakai dalam kampanye phishing."
+    });
+  }
+
+  const officialDomains: Record<string, string[]> = {
+    bca: ["bca.co.id", "klikbca.com"],
+    mandiri: ["bankmandiri.co.id", "mandiri.co.id"],
+    bri: ["bri.co.id"],
+    bni: ["bni.co.id"],
+    dana: ["dana.id"],
+    ovo: ["ovo.id"],
+    gopay: ["gopay.co.id", "gojek.com"],
+    shopee: ["shopee.co.id", "shopee.com"],
+    tokopedia: ["tokopedia.com"],
+    paypal: ["paypal.com"],
+    google: ["google.com", "google.co.id", "accounts.google.com"],
+    microsoft: ["microsoft.com", "live.com", "office.com"],
+    whatsapp: ["whatsapp.com", "wa.me"],
+    telegram: ["telegram.org", "t.me"],
+    instagram: ["instagram.com"],
+    facebook: ["facebook.com", "fb.com"],
+    dukcapil: ["kemendagri.go.id"],
+    pajak: ["pajak.go.id"]
+  };
+
+  for (const [brand, allowed] of Object.entries(officialDomains)) {
+    const keywordRegex = new RegExp(`(^|[.-])${brand}([.-]|$)`, "i");
+    const isOfficial = allowed.some((d) => finalHost === d || finalHost.endsWith(`.${d}`));
+    if (keywordRegex.test(finalHost) && !isOfficial) {
+      riskScore += 35;
+      findings.push({
+        severity: "TINGGI",
+        label: `Indikasi Peniruan Brand (${brand.toUpperCase()})`,
+        detail: `Hostname menyebut kata "${brand}" namun bukan milik domain resmi (${allowed.join(", ")}).`
+      });
+      break;
+    }
+  }
+
+  if (hops.length >= 3) {
+    riskScore += 10;
+    findings.push({
+      severity: "RENDAH",
+      label: "Rantai Redirect Panjang",
+      detail: `URL melewati ${hops.length} lompatan sebelum mencapai tujuan akhir.`
+    });
+  }
+
+  if (hasPasswordForm && finalParsed.protocol !== "https:") {
+    riskScore += 30;
+    findings.push({
+      severity: "TINGGI",
+      label: "Form Password Tanpa Enkripsi",
+      detail: "Halaman meminta input kata sandi di atas koneksi HTTP tidak terenkripsi."
+    });
+  } else if (hasPasswordForm && riskScore >= 20) {
+    riskScore += 15;
+    findings.push({
+      severity: "SEDANG",
+      label: "Form Login Terdeteksi pada Domain Berisiko",
+      detail: "Halaman memiliki kolom input password yang perlu diverifikasi keasliannya."
+    });
+  }
+
+  const clampedScore = Math.min(100, riskScore);
+  const riskLevel = clampedScore >= 50 ? "RISIKO TINGGI" : clampedScore >= 20 ? "PERLU WASPADA" : "RENDAH / NORMAL";
+
+  res.json({
+    inputUrl: safeInitial,
+    finalUrl: finalHop?.url || currentUrl,
+    finalHost,
+    resolvedIp: finalHop?.resolvedIp || null,
+    redirectCount: Math.max(0, hops.length - 1),
+    hops,
+    tls: tlsInfo,
+    page: {
+      title: finalHtmlTitle,
+      description: finalMetaDesc,
+      formCount,
+      hasPasswordForm,
+      externalScripts
+    },
+    riskScore: clampedScore,
+    riskLevel,
+    findings,
+    blockedReason
+  });
+});
+
+// Helper: Exact BigInt division for wei / satoshi formatting
+function formatUnits(rawBigIntStr: string, decimals: number, precision = 6): string {
+  try {
+    const val = BigInt(rawBigIntStr);
+    const divisor = BigInt(10) ** BigInt(decimals);
+    const whole = val / divisor;
+    const rem = val % divisor;
+    if (rem === BigInt(0)) return whole.toString();
+    const frac = rem.toString().padStart(decimals, "0").slice(0, precision).replace(/0+$/, "");
+    return frac ? `${whole.toString()}.${frac}` : whole.toString();
+  } catch {
+    return "0";
+  }
+}
+
+// Crypto Wallet & Transaction Tracer (BTC, ETH, TRX, SOL)
+app.post("/api/osint/crypto", async (req, res) => {
+  const address = typeof req.body?.address === "string" ? req.body.address.trim() : "";
+  const requestedChain = typeof req.body?.chain === "string" ? req.body.chain.toLowerCase() : "auto";
+
+  if (!address) {
+    return res.status(400).json({ error: "Alamat wallet wajib diisi." });
+  }
+
+  const isBtc = /^(1|3)[a-km-zA-HJ-NP-Z1-9]{25,34}$|^bc1[ac-hj-np-z02-9]{11,71}$/.test(address);
+  const isEth = /^0x[a-fA-F0-9]{40}$/.test(address);
+  const isTrx = /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+  const isSol = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) && !isBtc && !isEth && !isTrx;
+
+  let chain = requestedChain;
+  if (chain === "auto") {
+    if (isBtc) chain = "btc";
+    else if (isEth) chain = "eth";
+    else if (isTrx) chain = "trx";
+    else if (isSol) chain = "sol";
+    else {
+      return res.status(400).json({ error: "Format alamat wallet tidak dikenali (mendukung BTC, ETH, TRX, SOL)." });
+    }
+  }
+
+  try {
+    if (chain === "btc") {
+      if (!isBtc) return res.status(400).json({ error: "Format alamat Bitcoin tidak valid." });
+      const [infoRes, txsRes] = await Promise.all([
+        axios.get(`https://blockstream.info/api/address/${encodeURIComponent(address)}`, { timeout: 7000 }),
+        axios.get(`https://blockstream.info/api/address/${encodeURIComponent(address)}/txs`, { timeout: 7000 })
+      ]);
+
+      const stats = infoRes.data?.chain_stats || {};
+      const mempool = infoRes.data?.mempool_stats || {};
+      const funded = BigInt(stats.funded_txo_sum || 0) + BigInt(mempool.funded_txo_sum || 0);
+      const spent = BigInt(stats.spent_txo_sum || 0) + BigInt(mempool.spent_txo_sum || 0);
+      const balanceSat = funded - spent;
+
+      const txs = Array.isArray(txsRes.data)
+        ? txsRes.data.slice(0, 10).map((tx: any) => {
+            const received = (tx.vout || [])
+              .filter((v: any) => v.scriptpubkey_address === address)
+              .reduce((acc: number, v: any) => acc + Number(v.value || 0), 0);
+            const sent = (tx.vin || [])
+              .filter((v: any) => v.prevout?.scriptpubkey_address === address)
+              .reduce((acc: number, v: any) => acc + Number(v.prevout?.value || 0), 0);
+            const netSat = received - sent;
+            return {
+              hash: tx.txid,
+              timestamp: tx.status?.block_time ? new Date(tx.status.block_time * 1000).toISOString() : null,
+              confirmed: Boolean(tx.status?.confirmed),
+              direction: netSat >= 0 ? "IN" : "OUT",
+              amount: `${formatUnits(String(Math.abs(netSat)), 8, 8)} BTC`,
+              explorerUrl: `https://blockstream.info/tx/${tx.txid}`
+            };
+          })
+        : [];
+
+      return res.json({
+        chain: "BTC",
+        network: "Bitcoin Mainnet",
+        address,
+        walletType: address.startsWith("bc1") ? "SegWit (Bech32)" : address.startsWith("3") ? "P2SH Multisig/SegWit" : "Legacy (P2PKH)",
+        balance: `${formatUnits(balanceSat.toString(), 8, 8)} BTC`,
+        totalReceived: `${formatUnits(funded.toString(), 8, 8)} BTC`,
+        totalSent: `${formatUnits(spent.toString(), 8, 8)} BTC`,
+        txCount: Number(stats.tx_count || 0) + Number(mempool.tx_count || 0),
+        tokens: [],
+        recentTxs: txs,
+        explorerUrl: `https://blockstream.info/address/${address}`
+      });
+    }
+
+    if (chain === "eth") {
+      if (!isEth) return res.status(400).json({ error: "Format alamat Ethereum (0x...) tidak valid." });
+
+      const [blockscoutInfo, blockscoutTxs, rpcBal] = await Promise.allSettled([
+        axios.get(`https://eth.blockscout.com/api/v2/addresses/${address}`, { timeout: 6500 }),
+        axios.get(`https://eth.blockscout.com/api/v2/addresses/${address}/transactions`, { timeout: 6500 }),
+        axios.post(
+          "https://ethereum-rpc.publicnode.com",
+          { jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] },
+          { timeout: 5000 }
+        )
+      ]);
+
+      const bsData = blockscoutInfo.status === "fulfilled" ? blockscoutInfo.value.data : null;
+      const rpcWeiHex = rpcBal.status === "fulfilled" ? rpcBal.value.data?.result : null;
+      const rawWei = bsData?.coin_balance || (rpcWeiHex ? BigInt(rpcWeiHex).toString() : "0");
+
+      if (!bsData && !rpcWeiHex) {
+        return res.status(502).json({ error: "Node Ethereum gagal merespons." });
+      }
+
+      const txItems =
+        blockscoutTxs.status === "fulfilled" && Array.isArray(blockscoutTxs.value.data?.items)
+          ? blockscoutTxs.value.data.items.slice(0, 10).map((tx: any) => ({
+              hash: tx.hash,
+              timestamp: tx.timestamp || null,
+              confirmed: tx.status === "ok" || tx.result === "success",
+              direction: tx.to?.hash?.toLowerCase() === address.toLowerCase() ? "IN" : "OUT",
+              amount: `${formatUnits(String(tx.value || "0"), 18, 6)} ETH`,
+              explorerUrl: `https://etherscan.io/tx/${tx.hash}`
+            }))
+          : [];
+
+      return res.json({
+        chain: "ETH",
+        network: "Ethereum Mainnet",
+        address,
+        walletType: bsData?.is_contract ? `Smart Contract${bsData?.name ? ` (${bsData.name})` : ""}` : "EOA (User Wallet)",
+        ensName: bsData?.ens_domain_name || null,
+        balance: `${formatUnits(String(rawWei), 18, 6)} ETH`,
+        totalReceived: null,
+        totalSent: null,
+        txCount: Number(bsData?.transactions_count || txItems.length || 0),
+        tokens: [],
+        recentTxs: txItems,
+        explorerUrl: `https://etherscan.io/address/${address}`
+      });
+    }
+
+    if (chain === "trx") {
+      if (!isTrx) return res.status(400).json({ error: "Format alamat TRON (T...) tidak valid." });
+
+      const [accRes, txRes] = await Promise.allSettled([
+        axios.get(`https://apilist.tronscanapi.com/api/accountv2?address=${encodeURIComponent(address)}`, { timeout: 6500 }),
+        axios.get(
+          `https://apilist.tronscanapi.com/api/transaction?sort=-timestamp&count=true&limit=10&start=0&address=${encodeURIComponent(address)}`,
+          { timeout: 6500 }
+        )
+      ]);
+
+      if (accRes.status !== "fulfilled") {
+        return res.status(502).json({ error: "API Tronscan sedang sibuk/tidak merespons." });
+      }
+
+      const acc = accRes.value.data || {};
+      const trc20Tokens = Array.isArray(acc.trc20token_balances)
+        ? acc.trc20token_balances.slice(0, 8).map((t: any) => ({
+            symbol: t.tokenAbbr || "TOKEN",
+            name: t.tokenName || "TRC20",
+            balance: formatUnits(String(t.balance || "0"), Number(t.tokenDecimal || 6), 4)
+          }))
+        : [];
+
+      const txs =
+        txRes.status === "fulfilled" && Array.isArray(txRes.value.data?.data)
+          ? txRes.value.data.data.slice(0, 10).map((tx: any) => ({
+              hash: tx.hash,
+              timestamp: tx.timestamp ? new Date(tx.timestamp).toISOString() : null,
+              confirmed: Boolean(tx.confirmed),
+              direction: tx.toAddress === address ? "IN" : "OUT",
+              amount: `${formatUnits(String(tx.amount || "0"), 6, 4)} ${tx.tokenInfo?.tokenAbbr || "TRX"}`,
+              explorerUrl: `https://tronscan.org/#/transaction/${tx.hash}`
+            }))
+          : [];
+
+      return res.json({
+        chain: "TRX",
+        network: "TRON Mainnet (TRC-20)",
+        address,
+        walletType: acc.accountType === 2 ? "Smart Contract" : "TRON Account",
+        balance: `${formatUnits(String(acc.balance || 0), 6, 4)} TRX`,
+        totalReceived: null,
+        totalSent: null,
+        txCount: Number(
+          acc.totalTransactionCount ??
+            (txRes.status === "fulfilled" ? txRes.value.data?.total ?? txs.length : txs.length)
+        ),
+        tokens: trc20Tokens,
+        recentTxs: txs,
+        explorerUrl: `https://tronscan.org/#/address/${address}`
+      });
+    }
+
+    if (chain === "sol") {
+      if (!isSol) return res.status(400).json({ error: "Format alamat Solana tidak valid." });
+
+      const [balRes, sigRes, accInfoRes] = await Promise.all([
+        axios.post(
+          "https://api.mainnet-beta.solana.com",
+          { jsonrpc: "2.0", id: 1, method: "getBalance", params: [address] },
+          { timeout: 6500 }
+        ),
+        axios.post(
+          "https://api.mainnet-beta.solana.com",
+          { jsonrpc: "2.0", id: 2, method: "getSignaturesForAddress", params: [address, { limit: 10 }] },
+          { timeout: 6500 }
+        ),
+        axios.post(
+          "https://api.mainnet-beta.solana.com",
+          { jsonrpc: "2.0", id: 3, method: "getAccountInfo", params: [address, { encoding: "base64" }] },
+          { timeout: 6500 }
+        )
+      ]);
+
+      const lamports = balRes.data?.result?.value ?? 0;
+      const isExecutable = Boolean(accInfoRes.data?.result?.value?.executable);
+      const sigList = Array.isArray(sigRes.data?.result) ? sigRes.data.result : [];
+
+      const txs = sigList.map((s: any) => ({
+        hash: s.signature,
+        timestamp: s.blockTime ? new Date(s.blockTime * 1000).toISOString() : null,
+        confirmed: s.err === null,
+        direction: "TX",
+        amount: s.err ? "FAILED" : "SUCCESS",
+        explorerUrl: `https://solscan.io/tx/${s.signature}`
+      }));
+
+      return res.json({
+        chain: "SOL",
+        network: "Solana Mainnet-Beta",
+        address,
+        walletType: isExecutable ? "Program / Smart Contract" : "Solana Wallet",
+        balance: `${formatUnits(String(lamports), 9, 6)} SOL`,
+        totalReceived: null,
+        totalSent: null,
+        txCount: sigList.length,
+        tokens: [],
+        recentTxs: txs,
+        explorerUrl: `https://solscan.io/account/${address}`
+      });
+    }
+
+    return res.status(400).json({ error: "Jaringan blockchain tidak didukung." });
+  } catch (err: any) {
+    console.error("Crypto tracer error:", err?.message || err);
+    return res.status(502).json({ error: "Gagal mengambil data blockchain publik (timeout atau rate limit)." });
   }
 });
 
-// Email Search using XposedOrNot and Gravatar
-app.get("/api/osint/email/:email", async (req, res) => {
-  const { email } = req.params;
-  const results = {
-    breaches: [],
-    gravatar: null
-  };
+// HIBP Pwned Passwords k-Anonymity Range Proxy (receives ONLY 5-char SHA-1 prefix)
+app.get("/api/osint/pwned-range/:prefix", async (req, res) => {
+  const prefix = (req.params.prefix || "").trim().toUpperCase();
+  if (!/^[A-F0-9]{5}$/.test(prefix)) {
+    return res.status(400).json({ error: "Prefix SHA-1 harus tepat 5 karakter hex." });
+  }
 
   try {
-    // 1. Check Gravatar
-    const emailHash = crypto.createHash('md5').update(email.toLowerCase().trim()).digest('hex');
-    try {
-      const gravatarResponse = await axios.get(`https://en.gravatar.com/${emailHash}.json`, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        timeout: 5000
-      });
-      if (gravatarResponse.data && gravatarResponse.data.entry && gravatarResponse.data.entry.length > 0) {
-        results.gravatar = gravatarResponse.data.entry[0];
-      }
-    } catch (gErr: any) {
-      // 404 means no gravatar found, ignore other errors
-    }
-
-    // 2. Check XposedOrNot
-    const response = await axios.get(`https://api.xposedornot.com/v1/check-email/${email}`, { 
-      timeout: 15000,
+    const response = await axios.get(`https://api.pwnedpasswords.com/range/${prefix}`, {
+      timeout: 6000,
+      responseType: "text",
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-        'Accept': 'application/json, text/plain, */*'
+        "Add-Padding": "true",
+        "User-Agent": "JST-OSINT-Suite"
       }
     });
-    
-    if (response.data && response.data.breaches) {
-       results.breaches = response.data.breaches;
-    }
-  } catch (error: any) {
-    if (error.response && error.response.status === 404) {
-      // 404 means no breaches found
-    } else {
-      const statusCode = error.response ? error.response.status : (error.code === 'ECONNABORTED' ? 408 : 500);
-      const errorDetails = error.message || "Unknown error";
-      console.error("XposedOrNot Error:", errorDetails);
-      
-      return res.status(statusCode).json({ 
-        error: statusCode === 408 
-          ? "Waktu pencarian habis. Server sumber terlalu lama merespon." 
-          : statusCode === 403 
-          ? "Akses diblokir oleh sistem anti-bot tujuan. Coba server berbeda."
-          : `Gagal memproses permintaan pelacakan (Status ${statusCode}).`
-      });
-    }
+    res.json({ prefix, rangeText: response.data });
+  } catch {
+    res.status(502).json({ error: "Gagal menghubungi database Pwned Passwords." });
   }
-  
-  res.json(results);
 });
 
 async function startServer() {
-  const PORT = 3000;
-  
-  // Vite middleware for development
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found" });
+  });
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await import("vite");
     const viteServer = await vite.createServer({
       server: { middlewareMode: true },
-      appType: "spa",
+      appType: "spa"
     });
     app.use(viteServer.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
+    void initTelegramBot();
   });
 }
-
-// Initialize bots if configured
-initWhatsApp();
-initTelegramBot();
 
 if (!process.env.VERCEL) {
   startServer();

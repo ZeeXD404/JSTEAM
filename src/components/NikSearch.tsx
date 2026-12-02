@@ -1,28 +1,112 @@
 import React, { useState } from "react";
-import { Search, Loader2, Fingerprint, ShieldAlert, MapPin, Calendar, User, Info } from "lucide-react";
+import {
+  Search,
+  Loader2,
+  Fingerprint,
+  MapPin,
+  Calendar,
+  User,
+  Info,
+  Download,
+  Sparkles,
+  Hash,
+  CheckCircle2,
+  AlertTriangle
+} from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { downloadExportFile, getNikRegion } from "../services/osintService";
 
 interface NikData {
+  nik: string;
+  provCode: string;
+  cityCode: string;
+  distCode: string;
+  serialCode: string;
   province: string;
   city: string;
   district: string;
+  regionSource: string;
   dob: string;
+  birthDay: string;
+  zodiac: string;
+  generation: string;
   gender: string;
   age: number;
   isValid: boolean;
 }
 
-const PROVINCES: { [key: string]: string } = {
-  "11": "ACEH", "12": "SUMATERA UTARA", "13": "SUMATERA BARAT", "14": "RIAU", "15": "JAMBI",
-  "16": "SUMATERA SELATAN", "17": "BENGKULU", "18": "LAMPUNG", "19": "KEPULAUAN BANGKA BELITUNG",
-  "21": "KEPULAUAN RIAU", "31": "DKI JAKARTA", "32": "JAWA BARAT", "33": "JAWA TENGAH",
-  "34": "DI YOGYAKARTA", "35": "JAWA TIMUR", "36": "BANTEN", "51": "BALI", "52": "NUSA TENGGARA BARAT",
-  "53": "NUSA TENGGARA TIMUR", "61": "KALIMANTAN BARAT", "62": "KALIMANTAN TENGAH",
-  "63": "KALIMANTAN SELATAN", "64": "KALIMANTAN TIMUR", "65": "KALIMANTAN UTARA",
-  "71": "SULAWESI UTARA", "72": "SULAWESI TENGAH", "73": "SULAWESI SELATAN", "74": "SULAWESI TENGGARA",
-  "75": "GORONTALO", "76": "SULAWESI BARAT", "81": "MALUKU", "82": "MALUKU UTARA",
-  "91": "PAPUA BARAT", "94": "PAPUA"
+const PROVINCES: Record<string, string> = {
+  "11": "ACEH",
+  "12": "SUMATERA UTARA",
+  "13": "SUMATERA BARAT",
+  "14": "RIAU",
+  "15": "JAMBI",
+  "16": "SUMATERA SELATAN",
+  "17": "BENGKULU",
+  "18": "LAMPUNG",
+  "19": "KEPULAUAN BANGKA BELITUNG",
+  "21": "KEPULAUAN RIAU",
+  "31": "DKI JAKARTA",
+  "32": "JAWA BARAT",
+  "33": "JAWA TENGAH",
+  "34": "DAERAH ISTIMEWA YOGYAKARTA",
+  "35": "JAWA TIMUR",
+  "36": "BANTEN",
+  "51": "BALI",
+  "52": "NUSA TENGGARA BARAT",
+  "53": "NUSA TENGGARA TIMUR",
+  "61": "KALIMANTAN BARAT",
+  "62": "KALIMANTAN TENGAH",
+  "63": "KALIMANTAN SELATAN",
+  "64": "KALIMANTAN TIMUR",
+  "65": "KALIMANTAN UTARA",
+  "71": "SULAWESI UTARA",
+  "72": "SULAWESI TENGAH",
+  "73": "SULAWESI SELATAN",
+  "74": "SULAWESI TENGGARA",
+  "75": "GORONTALO",
+  "76": "SULAWESI BARAT",
+  "81": "MALUKU",
+  "82": "MALUKU UTARA",
+  "91": "PAPUA",
+  "92": "PAPUA BARAT",
+  "93": "PAPUA SELATAN",
+  "94": "PAPUA TENGAH",
+  "95": "PAPUA PEGUNUNGAN",
+  "96": "PAPUA BARAT DAYA"
 };
+
+function getZodiac(day: number, month: number): string {
+  const signs: [number, number, string][] = [
+    [1, 19, "CAPRICORN"],
+    [2, 18, "AQUARIUS"],
+    [3, 20, "PISCES"],
+    [4, 19, "ARIES"],
+    [5, 20, "TAURUS"],
+    [6, 20, "GEMINI"],
+    [7, 22, "CANCER"],
+    [8, 22, "LEO"],
+    [9, 22, "VIRGO"],
+    [10, 22, "LIBRA"],
+    [11, 21, "SCORPIO"],
+    [12, 21, "SAGITTARIUS"],
+    [12, 31, "CAPRICORN"]
+  ];
+  for (const [m, maxDay, label] of signs) {
+    if (month === m && day <= maxDay) return label;
+    if (month < m) return label;
+  }
+  return "CAPRICORN";
+}
+
+function getGeneration(year: number): string {
+  if (year >= 2013) return "GEN ALPHA";
+  if (year >= 1997) return "GEN Z";
+  if (year >= 1981) return "MILENIAL (GEN Y)";
+  if (year >= 1965) return "GEN X";
+  if (year >= 1946) return "BABY BOOMER";
+  return "SILENT GENERATION";
+}
 
 const NikSearch: React.FC = () => {
   const [nik, setNik] = useState("");
@@ -30,38 +114,10 @@ const NikSearch: React.FC = () => {
   const [result, setResult] = useState<NikData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchRegionNames = async (provCode: string, cityCodeStr: string, distCodeStr: string) => {
-    try {
-      const fullCityCode = provCode + cityCodeStr;
-      const fullDistCode = provCode + cityCodeStr + distCodeStr;
-
-      // Fetch Regencies for the Province
-      const regResponse = await fetch(`https://www.emsifa.com/api-wilayah-indonesia/api/regencies/${provCode}.json`);
-      const regencies = await regResponse.json();
-      const city = regencies.find((r: any) => r.id === fullCityCode);
-
-      // Fetch Districts for the Regency
-      const distResponse = await fetch(`https://www.emsifa.com/api-wilayah-indonesia/api/districts/${fullCityCode}.json`);
-      const districts = await distResponse.json();
-      const district = districts.find((d: any) => d.id === fullDistCode);
-
-      return {
-        cityName: city ? city.name : `KAB/KOTA [${cityCodeStr}]`,
-        distName: district ? district.name : `KECAMATAN [${distCodeStr}]`
-      };
-    } catch (e) {
-      console.error("Failed to fetch region names:", e);
-      return {
-        cityName: `KAB/KOTA [${cityCodeStr}]`,
-        distName: `KECAMATAN [${distCodeStr}]`
-      };
-    }
-  };
-
   const analyzeNik = async (input: string) => {
     setError(null);
-    if (input.length !== 16) {
-      setError("NIK HARUS 16 DIGIT");
+    if (!/^\d{16}$/.test(input)) {
+      setError("NIK HARUS 16 DIGIT ANGKA");
       setLoading(false);
       return;
     }
@@ -70,31 +126,75 @@ const NikSearch: React.FC = () => {
       const provCode = input.substring(0, 2);
       const cityCodeStr = input.substring(2, 4);
       const distCodeStr = input.substring(4, 6);
-      let day = parseInt(input.substring(6, 8));
-      const month = input.substring(8, 10);
-      let year = parseInt(input.substring(10, 12));
-      
+      const serialCode = input.substring(12, 16);
+
+      let day = parseInt(input.substring(6, 8), 10);
+      const monthNum = parseInt(input.substring(8, 10), 10);
+      const year = parseInt(input.substring(10, 12), 10);
+
       const gender = day > 40 ? "PEREMPUAN" : "LAKI-LAKI";
       if (day > 40) day -= 40;
 
-      const currentYear = new Date().getFullYear() % 100;
+      const today = new Date();
+      const currentYear = today.getFullYear() % 100;
       const fullYear = year <= currentYear ? 2000 + year : 1900 + year;
-      
-      const birthDate = new Date(`${fullYear}-${month}-${day}`);
-      const age = new Date().getFullYear() - fullYear;
 
-      const regionNames = await fetchRegionNames(provCode, cityCodeStr, distCodeStr);
+      const birthDate = new Date(fullYear, monthNum - 1, day);
+      if (
+        Number.isNaN(birthDate.getTime()) ||
+        birthDate.getFullYear() !== fullYear ||
+        birthDate.getMonth() !== monthNum - 1 ||
+        birthDate.getDate() !== day
+      ) {
+        setError("FORMAT TANGGAL LAHIR PADA NIK TIDAK VALID");
+        setLoading(false);
+        return;
+      }
+
+      let age = today.getFullYear() - fullYear;
+      const monthDiff = today.getMonth() - (monthNum - 1);
+      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+        age--;
+      }
+
+      let provinceName = PROVINCES[provCode] || `PROVINSI [${provCode}]`;
+      let cityName = `KAB/KOTA [${provCode}.${cityCodeStr}]`;
+      let districtName = `KECAMATAN [${provCode}.${cityCodeStr}.${distCodeStr}]`;
+      let regionSource = "lokal";
+
+      try {
+        const region = await getNikRegion(provCode, cityCodeStr, distCodeStr);
+        if (region.provName) provinceName = region.provName.toUpperCase();
+        if (region.cityName) cityName = region.cityName.toUpperCase();
+        if (region.distName) districtName = region.distName.toUpperCase();
+        regionSource = region.source || "lokal";
+      } catch {
+        // Keep local fallback labels if API is unreachable
+      }
 
       setResult({
-        province: PROVINCES[provCode] || "TIDAK DIKENAL",
-        city: regionNames.cityName,
-        district: regionNames.distName,
-        dob: birthDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }),
+        nik: input,
+        provCode,
+        cityCode: cityCodeStr,
+        distCode: distCodeStr,
+        serialCode,
+        province: provinceName,
+        city: cityName,
+        district: districtName,
+        regionSource,
+        dob: birthDate.toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "long",
+          year: "numeric"
+        }),
+        birthDay: birthDate.toLocaleDateString("id-ID", { weekday: "long" }).toUpperCase(),
+        zodiac: getZodiac(day, monthNum),
+        generation: getGeneration(fullYear),
         gender,
-        age,
+        age: Math.max(0, age),
         isValid: true
       });
-    } catch (e) {
+    } catch {
       setError("FORMAT NIK TIDAK VALID");
     } finally {
       setLoading(false);
@@ -108,11 +208,24 @@ const NikSearch: React.FC = () => {
     analyzeNik(nik);
   };
 
+  const handleExport = () => {
+    if (!result) return;
+    downloadExportFile(
+      `nik_${result.nik.slice(0, 6)}xxxxxx.json`,
+      JSON.stringify(result, null, 2),
+      "application/json"
+    );
+  };
+
   return (
     <div className="space-y-6 sm:space-y-12">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">NIK Analyzer</h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">Digital Identity Extraction Engine</p>
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+          NIK Analyzer
+        </h2>
+        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+          Kemendagri Wilayah & Demographic Extraction Engine
+        </p>
       </div>
 
       <form onSubmit={handleSearch} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0 group px-4 sm:px-0">
@@ -135,78 +248,154 @@ const NikSearch: React.FC = () => {
 
       <AnimatePresence>
         {error && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-3xl mx-auto p-4 bg-cyber-red/10 border border-cyber-red text-cyber-red text-center font-mono text-xs uppercase">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="max-w-3xl mx-auto p-4 bg-cyber-red/10 border border-cyber-red text-cyber-red text-center font-mono text-xs uppercase"
+          >
             {error}
           </motion.div>
         )}
 
         {result && (
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto"
+            className="max-w-4xl mx-auto space-y-6"
           >
-            {/* Identity Card */}
-            <div className="tactical-card p-6 space-y-6 relative overflow-hidden">
-               <div className="absolute top-0 right-0 p-2 opacity-10">
+            {/* Top summary & export bar */}
+            <div className="tactical-card p-4 flex flex-wrap items-center justify-between gap-4 border-cyber-red/30">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+                <span className="text-gray-400">STRUKTUR:</span>
+                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-white">
+                  {result.provCode}.{result.cityCode}.{result.distCode}
+                </span>
+                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-cyber-red">
+                  {nik.substring(6, 12)}
+                </span>
+                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-gray-300">
+                  #{result.serialCode}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleExport}
+                className="px-3 py-1.5 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[10px] uppercase tracking-widest flex items-center gap-2 transition-colors"
+              >
+                <Download className="size-3.5" /> EXPORT_JSON
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Identity Card */}
+              <div className="tactical-card p-6 space-y-5 relative overflow-hidden">
+                <div className="absolute top-0 right-0 p-2 opacity-10">
                   <Fingerprint className="size-24 text-cyber-red" />
-               </div>
-               
-               <div className="flex items-center gap-4 border-b border-cyber-border pb-4">
-                  <div className={`p-3 rounded-full ${result.gender === 'LAKI-LAKI' ? 'bg-blue-500/20 text-blue-500' : 'bg-pink-500/20 text-pink-500'}`}>
+                </div>
+
+                <div className="flex items-center gap-4 border-b border-cyber-border pb-4">
+                  <div
+                    className={`p-3 rounded-full ${
+                      result.gender === "LAKI-LAKI"
+                        ? "bg-blue-500/20 text-blue-400"
+                        : "bg-pink-500/20 text-pink-400"
+                    }`}
+                  >
                     <User className="size-6" />
                   </div>
                   <div>
                     <div className="text-[10px] text-gray-500 font-mono uppercase">Jenis_Kelamin</div>
                     <div className="text-white font-bold tracking-widest">{result.gender}</div>
                   </div>
-               </div>
+                </div>
 
-               <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-[10px] text-gray-500 font-mono uppercase">
-                      <Calendar className="size-3" /> Tgl_Lahir
+                      <Calendar className="size-3 text-cyber-red" /> Tgl_Lahir
                     </div>
                     <div className="text-white text-sm font-bold uppercase">{result.dob}</div>
+                    <div className="text-[10px] font-mono text-gray-400">HARI {result.birthDay}</div>
                   </div>
                   <div className="space-y-1 text-right">
                     <div className="text-[10px] text-gray-500 font-mono uppercase">Estimasi_Usia</div>
                     <div className="text-white text-sm font-bold uppercase">{result.age} TAHUN</div>
+                    <div className="text-[10px] font-mono text-cyber-red">{result.generation}</div>
                   </div>
-               </div>
-            </div>
+                </div>
 
-            {/* Region Card */}
-            <div className="tactical-card p-6 space-y-4">
-               <h3 className="text-xs font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest">
-                 <MapPin className="size-4" /> Yurisdiksi_Wilayah
-               </h3>
-               
-               <div className="space-y-4 font-mono">
-                  <div className="bg-black/30 p-3 border border-cyber-border/50">
-                    <div className="text-[8px] text-gray-600 uppercase">Provinsi</div>
-                    <div className="text-xs text-white uppercase">{result.province}</div>
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-cyber-border/50 font-mono">
+                  <div className="bg-black/30 p-2.5 border border-cyber-border/40">
+                    <div className="text-[9px] text-gray-500 uppercase flex items-center gap-1">
+                      <Sparkles className="size-3 text-cyber-red" /> Zodiak
+                    </div>
+                    <div className="text-xs text-white mt-0.5">{result.zodiac}</div>
                   </div>
-                  <div className="bg-black/30 p-3 border border-cyber-border/50">
-                    <div className="text-[8px] text-gray-600 uppercase">Kabupaten / Kota</div>
-                    <div className="text-xs text-white uppercase">{result.city}</div>
+                  <div className="bg-black/30 p-2.5 border border-cyber-border/40">
+                    <div className="text-[9px] text-gray-500 uppercase flex items-center gap-1">
+                      <Hash className="size-3 text-cyber-red" /> No_Urut_Reg
+                    </div>
+                    <div className="text-xs text-white mt-0.5">{result.serialCode}</div>
                   </div>
-                  <div className="bg-black/30 p-3 border border-cyber-border/50">
-                    <div className="text-[8px] text-gray-600 uppercase">Kecamatan</div>
-                    <div className="text-xs text-white uppercase">{result.district}</div>
+                </div>
+              </div>
+
+              {/* Region Card */}
+              <div className="tactical-card p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest">
+                    <MapPin className="size-4" /> Yurisdiksi_Wilayah
+                  </h3>
+                  <span className="text-[9px] font-mono uppercase px-2 py-0.5 border border-cyber-border bg-black/40 flex items-center gap-1 text-gray-300">
+                    {result.regionSource === "kemendagri" || result.regionSource === "emsifa" ? (
+                      <CheckCircle2 className="size-3 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle className="size-3 text-yellow-500" />
+                    )}
+                    SUMBER: {result.regionSource}
+                  </span>
+                </div>
+
+                <div className="space-y-3 font-mono">
+                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[9px] text-gray-500 uppercase">Provinsi</div>
+                      <div className="text-xs text-white uppercase mt-0.5">{result.province}</div>
+                    </div>
+                    <span className="text-[10px] text-cyber-red/80">{result.provCode}</span>
                   </div>
-               </div>
+                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[9px] text-gray-500 uppercase">Kabupaten / Kota</div>
+                      <div className="text-xs text-white uppercase mt-0.5">{result.city}</div>
+                    </div>
+                    <span className="text-[10px] text-cyber-red/80">
+                      {result.provCode}.{result.cityCode}
+                    </span>
+                  </div>
+                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[9px] text-gray-500 uppercase">Kecamatan</div>
+                      <div className="text-xs text-white uppercase mt-0.5">{result.district}</div>
+                    </div>
+                    <span className="text-[10px] text-cyber-red/80">
+                      {result.provCode}.{result.cityCode}.{result.distCode}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <div className="max-w-4xl mx-auto tactical-card p-4 bg-yellow-500/5 border-yellow-500/30 flex gap-4 items-start sm:translate-y-8">
+      <div className="max-w-4xl mx-auto tactical-card p-4 bg-yellow-500/5 border-yellow-500/30 flex gap-4 items-start">
         <Info className="size-5 text-yellow-500 shrink-0 mt-1" />
         <div className="space-y-1">
-          <p className="text-[10px] text-yellow-500/80 font-mono uppercase font-bold leading-tight">
-            DISCLAIMER: ANALISIS INI HANYA BERDASARKAN DEKODE FORMULA MATEMATIS NIK. SISTEM TIDAK MENGAKSES DATABASE DUKCAPIL ATAU MENYIMPAN DATA PRIBADI. 
-            HASIL MUNGKIN BERBEDA JIKA KODE WILAYAH TELAH BERUBAH.
+          <p className="text-[10px] text-yellow-500/80 font-mono uppercase font-bold leading-relaxed">
+            DISCLAIMER: ANALISIS INI HANYA BERDASARKAN DEKODE FORMULA KODE WILAYAH KEMENDAGRI &amp; TANGGAL LAHIR NIK.
+            SISTEM TIDAK MENGAKSES DATABASE DUKCAPIL ATAU MENYIMPAN DATA PRIBADI. KODE WILAYAH PEMEKARAN LAMA DAPAT
+            MENGALAMI PERUBAHAN NAMA.
           </p>
         </div>
       </div>

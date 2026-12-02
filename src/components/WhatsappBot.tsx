@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Bot, RefreshCw, QrCode, Server, ShieldCheck, Power } from 'lucide-react';
 import axios from 'axios';
+import { getApiBaseUrl } from '../services/osintService';
 
 interface BotStatus {
   status: string;
@@ -12,10 +13,11 @@ interface BotStatus {
 export default function WhatsappBot() {
   const [botStatus, setBotStatus] = useState<BotStatus>({ status: 'DISCONNECTED', qr: null, error: null });
   const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const checkStatus = async () => {
     try {
-      const response = await axios.get('/api/whatsapp/status');
+      const response = await axios.get(`${getApiBaseUrl()}/api/whatsapp/status`);
       setBotStatus(response.data);
     } catch (error) {
       console.error("Failed to fetch bot status", error);
@@ -30,11 +32,12 @@ export default function WhatsappBot() {
 
   const handleStartBot = async () => {
     setLoading(true);
+    setActionError(null);
     try {
-      await axios.post('/api/whatsapp/start');
+      await axios.post(`${getApiBaseUrl()}/api/whatsapp/start`);
       await checkStatus();
-    } catch (error) {
-      console.error("Failed to start bot", error);
+    } catch (error: any) {
+      setActionError(error?.response?.data?.error || "Gagal memulai WhatsApp bot.");
     } finally {
       setLoading(false);
     }
@@ -42,15 +45,18 @@ export default function WhatsappBot() {
 
   const handleResetBot = async () => {
     setLoading(true);
+    setActionError(null);
     try {
-      await axios.post('/api/whatsapp/reset');
+      await axios.post(`${getApiBaseUrl()}/api/whatsapp/reset`);
       await checkStatus();
-    } catch (error) {
-      console.error("Failed to reset bot", error);
+    } catch (error: any) {
+      setActionError(error?.response?.data?.error || "Gagal mereset WhatsApp bot.");
     } finally {
       setLoading(false);
     }
   };
+
+  const displayError = actionError || botStatus.error;
 
   return (
     <div className="space-y-8 max-w-4xl mx-auto">
@@ -78,9 +84,9 @@ export default function WhatsappBot() {
                     {botStatus.status}
                   </span>
                </div>
-               {botStatus.error && (
-                 <div className="text-xs text-cyber-red border border-cyber-red/30 bg-cyber-red/10 p-2 mt-2">
-                   Error: {botStatus.error}
+               {displayError && (
+                 <div className="text-xs text-cyber-red border border-cyber-red/30 bg-cyber-red/10 p-2 mt-2 break-words">
+                   Error: {displayError}
                  </div>
                )}
                <div className="text-xs text-gray-600 block mt-2">
