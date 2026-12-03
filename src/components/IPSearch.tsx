@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { getIPInfo, downloadExportFile } from "../services/osintService";
 import { IPInfo } from "../types";
-import { Globe, MapPin, Server, Search, Loader2, ShieldAlert, ShieldCheck, Network, Download } from "lucide-react";
+import { Globe, MapPin, Server, Search, Loader2, ShieldAlert, ShieldCheck, Activity, Download } from "lucide-react";
 import { motion } from "motion/react";
 
 export default function IPSearch() {
@@ -43,10 +43,10 @@ export default function IPSearch() {
   return (
     <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           Intel Geografis &amp; Jaringan IP
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           Geolokasi, ASN, Reverse DNS, Proxy/Hosting Flag, Blacklist DNSBL &amp; Port Probe
         </p>
       </div>
@@ -66,7 +66,7 @@ export default function IPSearch() {
       </form>
 
       {error && (
-        <div className="text-red-500 font-mono text-center bg-red-500/5 border-l-2 border-red-500 p-4">
+        <div className="max-w-3xl mx-auto text-red-400 font-mono text-xs text-center bg-red-500/10 border border-red-500/40 p-4">
           [ {error} ]
         </div>
       )}
@@ -79,18 +79,18 @@ export default function IPSearch() {
         >
           {/* Flags & Export */}
           <div className="flex flex-wrap items-center justify-between gap-4 bg-black/60 border border-cyber-border p-4">
-            <div className="flex flex-wrap gap-2 font-mono text-[10px] uppercase">
-              <span className={`px-3 py-1 border ${results.is_proxy ? "border-cyber-red text-cyber-red bg-cyber-red/10" : "border-cyber-border text-gray-400"}`}>
+            <div className="flex flex-wrap gap-2 font-mono text-[11px] uppercase tabular-nums">
+              <span className={`px-3 py-1.5 border ${results.is_proxy ? "border-cyber-red text-cyber-red bg-cyber-red/10" : "border-cyber-border text-gray-300"}`}>
                 PROXY/VPN: {results.is_proxy ? "TERDETEKSI" : "TIDAK"}
               </span>
-              <span className={`px-3 py-1 border ${results.is_hosting ? "border-yellow-500 text-yellow-500 bg-yellow-500/10" : "border-cyber-border text-gray-400"}`}>
+              <span className={`px-3 py-1.5 border ${results.is_hosting ? "border-yellow-500 text-yellow-400 bg-yellow-500/10" : "border-cyber-border text-gray-300"}`}>
                 DATACENTER/HOSTING: {results.is_hosting ? "YA" : "TIDAK"}
               </span>
-              <span className={`px-3 py-1 border ${results.is_mobile ? "border-blue-400 text-blue-400 bg-blue-500/10" : "border-cyber-border text-gray-400"}`}>
+              <span className={`px-3 py-1.5 border ${results.is_mobile ? "border-blue-400 text-blue-400 bg-blue-500/10" : "border-cyber-border text-gray-300"}`}>
                 MOBILE CARRIER: {results.is_mobile ? "YA" : "TIDAK"}
               </span>
               {results.asn && (
-                <span className="px-3 py-1 border border-cyber-border text-white bg-black">
+                <span className="px-3 py-1.5 border border-cyber-border text-white bg-black">
                   {results.asn}
                 </span>
               )}
@@ -99,14 +99,14 @@ export default function IPSearch() {
             <button
               type="button"
               onClick={handleExport}
-              className="px-3 py-1.5 border border-cyber-border bg-black text-gray-300 hover:border-cyber-red hover:text-cyber-red font-mono text-[10px] uppercase flex items-center gap-1.5 transition-colors"
+              className="min-h-[38px] px-4 py-2 border border-cyber-border bg-black text-gray-200 hover:border-cyber-red hover:text-cyber-red font-mono text-[11px] uppercase flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Download className="size-3.5" /> JSON
+              <Download className="size-3.5" /> Export JSON
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="tactical-card space-y-6">
+            <div className="tactical-card space-y-5">
               <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
                 <Globe className="size-5 text-cyber-red" /> LOG_LOKASI
               </h3>
@@ -132,7 +132,7 @@ export default function IPSearch() {
               </div>
             </div>
 
-            <div className="tactical-card space-y-6">
+            <div className="tactical-card space-y-5">
               <h3 className="flex items-center gap-3 text-white font-sans text-xl tracking-wider">
                 <Server className="size-5 text-cyber-red" /> LOG_INFRASTRUKTUR
               </h3>
@@ -172,7 +172,7 @@ export default function IPSearch() {
                   {results.blacklists.map((b) => (
                     <div key={b.provider} className="flex justify-between items-center bg-black/50 p-3 border border-cyber-border">
                       <span className="text-gray-300">{b.provider}</span>
-                      <span className={`font-bold flex items-center gap-1.5 ${b.listed ? "text-cyber-red" : "text-green-500"}`}>
+                      <span className={`font-bold flex items-center gap-1.5 ${b.listed ? "text-cyber-red" : "text-emerald-400"}`}>
                         {b.listed ? <ShieldAlert className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
                         {b.listed ? "LISTED" : "CLEAN"}
                       </span>
@@ -185,21 +185,21 @@ export default function IPSearch() {
             {results.open_ports && results.open_ports.length > 0 && (
               <div className="tactical-card space-y-4">
                 <h3 className="flex items-center gap-3 text-white font-sans text-lg tracking-wider">
-                  <Network className="size-5 text-cyber-red" /> SERVICE_PORT_PROBE
+                  <Activity className="size-5 text-cyber-red" /> SERVICE_PORT_PROBE
                 </h3>
-                <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+                <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
                   {results.open_ports.map((p) => (
                     <div
                       key={p.port}
                       className={`p-3 border text-center ${
                         p.open
                           ? "border-cyber-red bg-cyber-red/10 text-white"
-                          : "border-cyber-border bg-black/40 text-gray-600"
+                          : "border-cyber-border bg-black/40 text-gray-500"
                       }`}
                     >
                       <div className="font-bold">{p.port}</div>
-                      <div className="text-[9px] uppercase">{p.service}</div>
-                      <div className={`text-[8px] mt-1 ${p.open ? "text-cyber-red" : "text-gray-700"}`}>
+                      <div className="text-[11px] uppercase mt-0.5">{p.service}</div>
+                      <div className={`text-[11px] mt-1 font-semibold ${p.open ? "text-cyber-red" : "text-gray-500"}`}>
                         {p.open ? "OPEN" : "CLOSED"}
                       </div>
                     </div>
@@ -210,8 +210,8 @@ export default function IPSearch() {
           </div>
 
           {hasCoords && (
-            <div className="tactical-card bg-black p-4 space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="tactical-card bg-black p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-white font-sans text-base tracking-wider">
                   <MapPin className="size-4 text-cyber-red" /> PETA_LOKASI_PERKIRAAN
                 </h3>
@@ -219,7 +219,7 @@ export default function IPSearch() {
                   href={`https://www.google.com/maps?q=${results.latitude},${results.longitude}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-cyber-red hover:text-white font-mono text-[10px] uppercase tracking-widest"
+                  className="text-cyber-red hover:text-white font-mono text-[11px] uppercase tracking-widest"
                 >
                   BUKA GOOGLE MAPS ↗
                 </a>

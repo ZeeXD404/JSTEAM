@@ -1,3 +1,24 @@
+export type UsernameProofLevel =
+  | "API_CONFIRMED"
+  | "MARKER_VERIFIED"
+  | "HTML_MATCH"
+  | "STATUS_STRICT"
+  | "LOGIN_WALL"
+  | "NOT_FOUND";
+
+export interface ProfilePivotData {
+  emails: string[];
+  urls: string[];
+  handles: string[];
+  realName?: string;
+  location?: string;
+}
+
+export interface UsernameScanOptions {
+  mode?: "standard" | "deep";
+  categories?: string[];
+}
+
 export interface UsernameScanResult {
   name: string;
   url: string;
@@ -11,6 +32,9 @@ export interface UsernameScanResult {
   title?: string;
   bio?: string;
   avatar?: string;
+  confidence?: number;
+  proofLevel?: UsernameProofLevel;
+  pivots?: ProfilePivotData;
 }
 
 export interface IPBlacklistEntry {
@@ -126,6 +150,47 @@ export interface EmailIntelResult {
   };
 }
 
+export interface GitHubCommitLeak {
+  email: string;
+  authorName: string;
+  repo: string;
+  isNoReply: boolean;
+}
+
+export interface SocialKeybaseProof {
+  proofType: string;
+  nametag: string;
+  serviceUrl?: string;
+  humanUrl?: string;
+}
+
+export interface SocialWaybackRecord {
+  platform: string;
+  targetUrl: string;
+  snapshotsCount: number;
+  firstTimestamp?: string;
+  lastTimestamp?: string;
+  archiveUrl?: string;
+}
+
+export interface SocialBehavioralProfile {
+  combinedHourlyUtc: number[];
+  sampleCount: number;
+  peakWindowUtc: string | null;
+  estimatedTimezone: string | null;
+  confidenceNote: string;
+  discoveredEmails: string[];
+  discoveredDomains: string[];
+  discoveredAliases: string[];
+  crossLinks: {
+    source: string;
+    targetType: string;
+    targetValue: string;
+    url?: string;
+    verified: boolean;
+  }[];
+}
+
 export interface SocialIntelResult {
   username: string;
   github: {
@@ -135,6 +200,7 @@ export interface SocialIntelResult {
     location?: string;
     company?: string;
     blog?: string;
+    twitterUsername?: string;
     followers: number;
     following: number;
     publicRepos: number;
@@ -149,6 +215,12 @@ export interface SocialIntelResult {
       language?: string;
       updatedAt: string;
     }[];
+    orgs?: { login: string; avatar?: string; url: string }[];
+    sshKeysCount?: number;
+    gpgKeysCount?: number;
+    leakedCommitEmails?: GitHubCommitLeak[];
+    hourlyUtc?: number[];
+    recentEventCount?: number;
   } | null;
   reddit: {
     name: string;
@@ -161,7 +233,10 @@ export interface SocialIntelResult {
       body: string;
       score: number;
       permalink?: string;
+      createdUtc?: number;
     }[];
+    topSubreddits?: { name: string; count: number }[];
+    hourlyUtc?: number[];
   } | null;
   hackerNews: {
     id: string;
@@ -174,7 +249,63 @@ export interface SocialIntelResult {
     title: string;
     description: string;
     url: string;
+    avatar?: string;
   } | null;
+  keybase?: {
+    username: string;
+    fullName?: string;
+    bio?: string;
+    location?: string;
+    avatar?: string;
+    url: string;
+    proofs: SocialKeybaseProof[];
+    pgpFingerprints: string[];
+    btcAddresses: string[];
+  } | null;
+  gitlab?: {
+    id: number;
+    username: string;
+    name: string;
+    state: string;
+    avatar?: string;
+    url: string;
+    bio?: string;
+    location?: string;
+    organization?: string;
+  } | null;
+  devto?: {
+    username: string;
+    name: string;
+    summary?: string;
+    avatar?: string;
+    url: string;
+    githubUsername?: string;
+    twitterUsername?: string;
+    websiteUrl?: string;
+    joinedAt?: string;
+    articles: { title: string; url: string; publishedAt: string; reactions: number }[];
+  } | null;
+  linktree?: {
+    username: string;
+    title?: string;
+    description?: string;
+    avatar?: string;
+    url: string;
+    links: { title: string; url: string }[];
+  } | null;
+  mastodon?: {
+    acct: string;
+    displayName: string;
+    url: string;
+    note?: string;
+    avatar?: string;
+    followersCount: number;
+    statusesCount: number;
+    fields: { name: string; valueUrl?: string; verifiedAt?: string | null }[];
+  } | null;
+  wayback?: SocialWaybackRecord[];
+  behavioralProfile?: SocialBehavioralProfile;
+  sourcesStatus?: { source: string; status: "ok" | "rate_limited" | "blocked"; detail?: string }[];
 }
 
 export interface DomainReconResult {

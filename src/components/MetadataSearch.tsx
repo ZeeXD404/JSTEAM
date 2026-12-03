@@ -107,7 +107,6 @@ export default function MetadataSearch() {
     setStripSuccess(null);
 
     try {
-      // Read the OS file handle ONCE into memory first to avoid NotReadableError from concurrent/delayed reads
       const buffer = await readFileOnce(file);
       const memoryBytes = new Uint8Array(buffer);
       const memoryBlob = new Blob([memoryBytes], { type: file.type || "image/jpeg" });
@@ -224,12 +223,12 @@ export default function MetadataSearch() {
   const metadataEntries = metadata && !metadata._empty ? Object.entries(metadata) : [];
 
   return (
-    <div className="space-y-8 sm:space-y-12">
+    <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           Forensik Digital
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           EXIF/GPS Extraction, SHA-256 Hashing &amp; Metadata Sanitizer
         </p>
       </div>
@@ -237,12 +236,12 @@ export default function MetadataSearch() {
       <div
         {...getRootProps()}
         className={`max-w-3xl mx-auto h-52 border border-cyber-border flex flex-col items-center justify-center transition-all cursor-pointer px-4 text-center ${
-          isDragActive ? "bg-cyber-red/10 border-cyber-red" : "hover:bg-cyber-red/5 hover:border-cyber-red/30"
+          isDragActive ? "bg-cyber-red/10 border-cyber-red" : "hover:bg-cyber-red/5 hover:border-cyber-red/40"
         }`}
       >
         <input {...getInputProps()} />
-        <ImageIcon className={`size-12 mb-4 transition-all duration-300 ${isDragActive ? "text-cyber-red scale-110" : "text-neutral-500"}`} />
-        <p className="font-mono text-xs text-gray-400 uppercase tracking-[0.2em]">
+        <ImageIcon className={`size-12 mb-4 transition-all duration-300 ${isDragActive ? "text-cyber-red scale-110" : "text-neutral-400"}`} />
+        <p className="font-mono text-xs text-gray-300 uppercase tracking-[0.2em]">
           {isDragActive ? "LEPASKAN_UNTUK_ANALISIS_" : "UNGGAH_FILE_GAMBAR_UNTUK_PROBE_EXIF_"}
         </p>
       </div>
@@ -270,22 +269,22 @@ export default function MetadataSearch() {
           <div className="tactical-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <Hash className="size-5 text-cyber-red" />
+                <Hash className="size-5 text-cyber-red shrink-0" />
                 <div>
                   <div className="text-xs font-bold text-white uppercase font-mono">{fileInfo.name}</div>
-                  <div className="text-[10px] text-gray-400 font-mono">
+                  <div className="text-[11px] text-gray-400 font-mono tabular-nums">
                     {fileInfo.sizeLabel} • {fileInfo.type}
                     {fileInfo.width && fileInfo.height ? ` • ${fileInfo.width}×${fileInfo.height} px` : ""}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleStripExif}
                   disabled={stripping}
-                  className="px-3 py-2 bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500 hover:text-black text-emerald-400 font-mono text-[10px] uppercase tracking-widest flex items-center gap-2 transition-colors"
+                  className="min-h-[40px] px-4 py-2 bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500 hover:text-black text-emerald-400 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   {stripping ? <Loader2 className="size-3.5 animate-spin" /> : <Eraser className="size-3.5" />}
                   HAPUS_EXIF &amp; UNDUH_BERSIH
@@ -293,29 +292,29 @@ export default function MetadataSearch() {
                 <button
                   type="button"
                   onClick={handleExportMetadata}
-                  className="px-3 py-2 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[10px] uppercase tracking-widest flex items-center gap-2 transition-colors"
+                  className="min-h-[40px] px-4 py-2 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Download className="size-3.5" /> EXPORT_JSON
                 </button>
               </div>
             </div>
 
-            <div className="bg-black/40 border border-cyber-border/60 p-3 font-mono text-[10px]">
-              <span className="text-gray-500 uppercase mr-2">SHA-256:</span>
+            <div className="bg-black/40 border border-cyber-border/60 p-3 font-mono text-xs">
+              <span className="text-gray-400 uppercase mr-2">SHA-256:</span>
               <span className="text-emerald-400 break-all select-all">{fileInfo.sha256}</span>
             </div>
 
             {stripSuccess && (
-              <div className="flex items-center gap-2 text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 p-3">
+              <div className="flex items-center gap-2 text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 p-3">
                 <CheckCircle2 className="size-4 shrink-0" />
                 <span>GAMBAR TANPA METADATA EXIF/GPS BERHASIL DIUNDUH: {stripSuccess}</span>
               </div>
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="space-y-8">
-              <div className="tactical-card space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="space-y-6">
+              <div className="tactical-card space-y-5">
                 <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
                   <FileSearch className="size-5 text-cyber-red" /> PREVIEW_GAMBAR
                 </h3>
@@ -330,27 +329,27 @@ export default function MetadataSearch() {
                 )}
 
                 {(metadata.Make || metadata.Model || metadata.DateTimeOriginal || metadata.Software) && (
-                  <div className="grid grid-cols-2 gap-3 font-mono text-[10px]">
+                  <div className="grid grid-cols-2 gap-3 font-mono text-xs">
                     {metadata.Make && (
-                      <div className="bg-black/30 p-2.5 border border-cyber-border/50">
-                        <div className="text-gray-500 uppercase flex items-center gap-1">
-                          <Camera className="size-3 text-cyber-red" /> Perangkat
+                      <div className="bg-black/30 p-3 border border-cyber-border/50">
+                        <div className="text-[11px] text-gray-400 uppercase flex items-center gap-1">
+                          <Camera className="size-3.5 text-cyber-red" /> Perangkat
                         </div>
-                        <div className="text-white mt-0.5">
+                        <div className="text-white mt-1">
                           {String(metadata.Make)} {metadata.Model ? String(metadata.Model) : ""}
                         </div>
                       </div>
                     )}
                     {metadata.DateTimeOriginal && (
-                      <div className="bg-black/30 p-2.5 border border-cyber-border/50">
-                        <div className="text-gray-500 uppercase">Waktu_Pengambilan</div>
-                        <div className="text-white mt-0.5">{String(metadata.DateTimeOriginal)}</div>
+                      <div className="bg-black/30 p-3 border border-cyber-border/50">
+                        <div className="text-[11px] text-gray-400 uppercase">Waktu_Pengambilan</div>
+                        <div className="text-white mt-1 tabular-nums">{String(metadata.DateTimeOriginal)}</div>
                       </div>
                     )}
                     {metadata.Software && (
-                      <div className="bg-black/30 p-2.5 border border-cyber-border/50 col-span-2">
-                        <div className="text-gray-500 uppercase">Software / OS</div>
-                        <div className="text-white mt-0.5 break-all">{String(metadata.Software)}</div>
+                      <div className="bg-black/30 p-3 border border-cyber-border/50 col-span-2">
+                        <div className="text-[11px] text-gray-400 uppercase">Software / OS</div>
+                        <div className="text-white mt-1 break-all">{String(metadata.Software)}</div>
                       </div>
                     )}
                   </div>
@@ -361,13 +360,13 @@ export default function MetadataSearch() {
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="tactical-card border-cyber-red/40 bg-cyber-red/5 space-y-6"
+                  className="tactical-card border-cyber-red/40 bg-cyber-red/5 space-y-5"
                 >
                   <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
                     <ShieldCheck className="size-5 text-cyber-red" /> DATA_GPS_TERDETEKSI
                   </h3>
-                  <div className="p-6 bg-black/60 border border-cyber-border space-y-4 text-center">
-                    <p className="font-mono text-lg text-white">
+                  <div className="p-5 bg-black/60 border border-cyber-border space-y-4 text-center">
+                    <p className="font-mono text-lg text-white tabular-nums">
                       {metadata.latitude.toFixed(6)}, {metadata.longitude.toFixed(6)}
                     </p>
                     <a
@@ -383,18 +382,18 @@ export default function MetadataSearch() {
               )}
             </div>
 
-            <div className="tactical-card space-y-6">
+            <div className="tactical-card space-y-5">
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
                   <Info className="size-5 text-cyber-red" /> LOG_EKSTRAKSI
                 </h3>
-                <span className="font-mono text-[10px] text-gray-500">{metadataEntries.length} TAG</span>
+                <span className="font-mono text-xs text-gray-400 tabular-nums">{metadataEntries.length} TAG</span>
               </div>
-              <div className="max-h-[550px] overflow-y-auto pr-2 space-y-2 font-mono text-[10px]">
+              <div className="max-h-[550px] overflow-y-auto pr-2 space-y-2.5 font-mono text-xs">
                 {metadataEntries.length > 0 ? (
                   metadataEntries.map(([key, value]) => (
-                    <div key={key} className="flex flex-col border-b border-cyber-border pb-3 bg-black/20 p-3">
-                      <span className="text-cyber-red/60 uppercase text-[9px] mb-1">{key}</span>
+                    <div key={key} className="flex flex-col border-b border-cyber-border bg-black/20 p-3">
+                      <span className="text-cyber-red/80 uppercase text-[11px] mb-1">{key}</span>
                       <span className="text-white break-all">
                         {typeof value === "object" ? JSON.stringify(value, null, 2) : String(value)}
                       </span>
@@ -402,7 +401,7 @@ export default function MetadataSearch() {
                   ))
                 ) : (
                   <div className="flex flex-col items-center justify-center h-48 border border-emerald-500/20 bg-emerald-500/5 p-6 space-y-4">
-                    <ShieldCheck className="size-10 text-emerald-400 opacity-60" />
+                    <ShieldCheck className="size-10 text-emerald-400 opacity-70" />
                     <span className="text-emerald-400 font-bold uppercase tracking-widest text-center">
                       {metadata._empty || "ZERO_METADATA_DETECTED: FILE_CLEANSED"}
                     </span>

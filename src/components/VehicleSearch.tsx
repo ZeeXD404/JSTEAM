@@ -201,17 +201,13 @@ const VehicleSearch: React.FC = () => {
     { label: "News/Archive Check", query: `"${p}" site:detik.com OR site:kompas.com OR site:tribunnews.com` }
   ];
 
-  const handleOpenQuery = (query: string) => {
-    window.open(`https://www.google.com/search?q=${encodeURIComponent(query)}`, "_blank", "noopener,noreferrer");
-  };
-
   return (
     <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
         <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
           Pelacakan Plat &amp; Yurisdiksi TNKB
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-[11px] sm:text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           Dekode Wilayah, Sub-Samsat Jabodetabek, Klasifikasi Golongan &amp; Portal Samsat Nasional
         </p>
       </div>
@@ -223,11 +219,11 @@ const VehicleSearch: React.FC = () => {
             value={plate}
             onChange={(e) => handleAnalyze(e.target.value)}
             placeholder="CONTOH: B 1234 SJC..."
-            className="tactical-input sm:border-r-0 uppercase"
+            className="tactical-input !pr-12 sm:border-r-0 uppercase"
           />
           <Car className="absolute right-4 top-1/2 -translate-y-1/2 size-5 text-cyber-red/20 group-focus-within:text-cyber-red/50 transition-colors" />
         </div>
-        <button type="submit" disabled={loading || !plate.trim()} className="tactical-btn sm:w-48 whitespace-nowrap">
+        <button type="submit" disabled={loading || !plate.trim()} className="tactical-btn sm:w-48 whitespace-nowrap cursor-pointer">
           {loading ? <Loader2 className="animate-spin size-5" /> : <Search className="size-5" />}
           IDENTIFIKASI
         </button>
@@ -239,26 +235,26 @@ const VehicleSearch: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4"
         >
-          <div className="tactical-card p-5 border-l-4 border-l-cyber-red space-y-1">
-            <div className="text-[10px] text-cyber-red font-mono uppercase tracking-[0.2em]">Wilayah_Polda / Provinsi</div>
+          <div className="tactical-card p-5 border-l-4 border-l-cyber-red space-y-1.5">
+            <div className="text-[11px] text-cyber-red font-mono uppercase tracking-[0.2em]">Wilayah_Polda / Provinsi</div>
             <div className="text-white font-bold uppercase text-sm">{parsed.region}</div>
-            <div className="text-[10px] font-mono text-gray-500">Kode Prefix: {parsed.prefix}</div>
+            <div className="text-[11px] font-mono text-gray-400">Kode Prefix: {parsed.prefix}</div>
           </div>
 
-          <div className="tactical-card p-5 space-y-1">
-            <div className="text-[10px] text-cyber-red font-mono uppercase tracking-[0.2em]">Sub-Yurisdiksi / Seri</div>
+          <div className="tactical-card p-5 space-y-1.5">
+            <div className="text-[11px] text-cyber-red font-mono uppercase tracking-[0.2em]">Sub-Yurisdiksi / Seri</div>
             <div className="text-white font-bold uppercase text-sm">
               {parsed.subJurisdiction || (parsed.suffix !== "-" ? `Seri ${parsed.suffix}` : "Menunggu Seri Huruf")}
             </div>
-            <div className="text-[10px] font-mono text-gray-500">
+            <div className="text-[11px] font-mono text-gray-400 tabular-nums">
               Nomor: {parsed.number} • Seri: {parsed.suffix}
             </div>
           </div>
 
-          <div className="tactical-card p-5 space-y-1">
-            <div className="text-[10px] text-cyber-red font-mono uppercase tracking-[0.2em]">Estimasi_Golongan</div>
+          <div className="tactical-card p-5 space-y-1.5">
+            <div className="text-[11px] text-cyber-red font-mono uppercase tracking-[0.2em]">Estimasi_Golongan</div>
             <div className="text-white font-bold uppercase text-sm">{parsed.vehicleClass}</div>
-            <div className="text-[10px] font-mono text-gray-500">Standar Penomoran Korlantas</div>
+            <div className="text-[11px] font-mono text-gray-400">Standar Penomoran Korlantas</div>
           </div>
         </motion.div>
       )}
@@ -269,32 +265,33 @@ const VehicleSearch: React.FC = () => {
             <h3 className="text-lg font-sans font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest leading-none">
               <ShieldAlert className="size-5" /> Digital_Footprint
             </h3>
-            <p className="text-[9px] text-gray-500 uppercase font-mono tracking-tighter">
+            <p className="text-[11px] text-gray-400 uppercase font-mono tracking-wider">
               Mencari jejak plat di ruang publik (Berita, Marketplace, Sosmed)
             </p>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {plate.trim() ? (
               getDorkQueries(plate.trim()).map((q, i) => (
                 <div key={i} className="tactical-card p-4 flex flex-col gap-3 group hover:border-cyber-red/50 transition-all">
-                  <div className="flex justify-between items-center">
-                    <span className="text-[10px] font-mono text-gray-500 uppercase">{q.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenQuery(q.query)}
-                      className="text-cyber-red hover:text-white flex items-center gap-1 text-[10px] font-bold"
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-[11px] font-mono text-gray-300 uppercase">{q.label}</span>
+                    <a
+                      href={`https://www.google.com/search?q=${encodeURIComponent(q.query)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] px-3 py-1.5 border border-cyber-red/40 bg-cyber-red/10 text-cyber-red hover:bg-cyber-red hover:text-black flex items-center gap-1.5 text-[11px] font-mono font-bold transition-colors"
                     >
-                      <ExternalLink className="size-3" /> EKSEKUSI
-                    </button>
+                      <ExternalLink className="size-3.5" /> EKSEKUSI
+                    </a>
                   </div>
-                  <code className="text-xs font-mono text-white/80 break-all bg-black/40 p-2 border border-cyber-border/50">
+                  <code className="text-xs font-mono text-gray-200 break-all bg-black/50 p-2.5 border border-cyber-border/50">
                     {q.query}
                   </code>
                 </div>
               ))
             ) : (
-              <div className="text-center py-12 border-2 border-dashed border-cyber-border/30 rounded-lg">
-                <p className="text-gray-600 font-mono text-xs uppercase tracking-widest">
+              <div className="text-center py-12 border border-dashed border-cyber-border/60">
+                <p className="text-gray-400 font-mono text-xs uppercase tracking-widest">
                   MASUKKAN_NOMOR_PLAT_UNTUK_GENERASI_OTOMATIS
                 </p>
               </div>
@@ -304,17 +301,17 @@ const VehicleSearch: React.FC = () => {
 
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h3 className="text-lg font-sans font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest">
+            <h3 className="text-lg font-sans font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest tabular-nums">
               <LinkIcon className="size-5" /> Portal_Samsat ({filteredSamsat.length})
             </h3>
-            <div className="relative sm:w-48">
-              <Filter className="size-3.5 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative sm:w-52">
+              <Filter className="size-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={samsatFilter}
                 onChange={(e) => setSamsatFilter(e.target.value)}
                 placeholder="Cari provinsi..."
-                className="w-full bg-black border border-cyber-border pl-8 pr-3 py-1.5 text-xs font-mono text-white focus:border-cyber-red focus:outline-none"
+                className="w-full min-h-[38px] bg-black border border-cyber-border pl-9 pr-3 py-2 text-xs font-mono text-white focus:border-cyber-red focus:outline-none"
               />
             </div>
           </div>
@@ -329,7 +326,9 @@ const VehicleSearch: React.FC = () => {
               >
                 <div className="flex flex-col gap-1">
                   <span className="text-xs font-bold text-white uppercase tracking-wider">{s.name}</span>
-                  <span className="text-[9px] text-gray-500 uppercase">{s.desc} • {s.region}</span>
+                  <span className="text-[11px] text-gray-400 uppercase">
+                    {s.desc} • {s.region}
+                  </span>
                 </div>
                 <ExternalLink className="size-4 text-cyber-red group-hover:scale-110 transition-transform shrink-0" />
               </a>

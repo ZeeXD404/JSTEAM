@@ -59,6 +59,7 @@ import {
   scanUsername,
   downloadExportFile
 } from "../services/osintService";
+import { copyToClipboard } from "../utils/clipboard";
 
 type LabSection = "generator" | "burner" | "vault" | "opsec";
 
@@ -90,11 +91,11 @@ export default function SockPuppetLab() {
   // Copied helper state
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyToClipboard(text);
+    if (ok) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
-    } catch {
+    } else {
       setStatusMessage({ type: "err", text: "Gagal menyalin ke clipboard browser." });
     }
   };
@@ -272,8 +273,17 @@ export default function SockPuppetLab() {
       const list = await fetchBurnerMessages(burnerSession.token, burnerSession.provider);
       setMessages(Array.isArray(list) ? list : []);
     } catch (err: any) {
-      if (!silent) {
-        setStatusMessage({ type: "err", text: err?.response?.data?.error || err?.message || "Gagal menyinkronkan kotak masuk." });
+      const errMsg = String(err?.response?.data?.error || err?.message || "");
+      const isAuthExpired =
+        err?.response?.status === 401 || /kedaluwarsa|401|unauthorized/i.test(errMsg);
+      if (isAuthExpired) {
+        setAutoPoll(false);
+        setStatusMessage({
+          type: "err",
+          text: "Sesi token burner telah kedaluwarsa (401). Auto-sync dihentikan; aktifkan ulang atau buat mailbox baru."
+        });
+      } else if (!silent) {
+        setStatusMessage({ type: "err", text: errMsg || "Gagal menyinkronkan kotak masuk." });
       }
     } finally {
       if (!silent) setInboxLoading(false);
@@ -299,7 +309,10 @@ export default function SockPuppetLab() {
   const handleCheckHandleCollision = async (handle: string) => {
     setCollisionCheck({ handle, loading: true });
     try {
-      const res = await scanUsername(handle);
+      const res = await scanUsername(handle, {
+        mode: "standard",
+        categories: ["Social", "Developer", "Security"]
+      });
       const found = res.filter((r) => r.exists);
       const blocked = res.filter((r) => r.blocked);
       setCollisionCheck({
@@ -562,7 +575,7 @@ export default function SockPuppetLab() {
         <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
           Sock Puppet Lab
         </h2>
-        <p className="text-[10px] sm:text-xs text-gray-500 font-mono uppercase tracking-widest">
+        <p className="text-[11px] sm:text-xs text-gray-400 font-mono uppercase tracking-widest">
           Persona Generator ({POOL_STATISTICS.totalCuratedOptions} Pilihan Pool) · Burner Email Live · Vault AES-GCM &amp; TOTP · Isolasi OPSEC
         </p>
       </div>
@@ -580,10 +593,10 @@ export default function SockPuppetLab() {
               key={item.id}
               type="button"
               onClick={() => setSection(item.id as LabSection)}
-              className={`px-3.5 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] px-3.5 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
                 section === item.id
                   ? "bg-cyber-red text-black border-cyber-red font-bold"
-                  : "bg-black/60 text-gray-400 border-cyber-border hover:text-white"
+                  : "bg-black/60 text-gray-300 border-cyber-border hover:text-white hover:border-gray-500"
               }`}
             >
               <item.icon className="size-3.5" />
@@ -595,7 +608,7 @@ export default function SockPuppetLab() {
         <button
           type="button"
           onClick={handlePanicWipe}
-          className={`px-4 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0 ${
+          className={`min-h-[40px] px-4 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             confirmPanic
               ? "bg-red-600 text-white border-red-400 font-bold"
               : "bg-red-950/40 text-red-400 border-red-500/40 hover:bg-red-600 hover:text-white"
@@ -632,7 +645,7 @@ export default function SockPuppetLab() {
               { label: "Token Alias", value: POOL_STATISTICS.aliasTokens }
             ].map((stat) => (
               <div key={stat.label} className="bg-black/60 border border-cyber-border p-3">
-                <div className="text-[10px] text-gray-500 uppercase">{stat.label}</div>
+                <div className="text-[11px] text-gray-400 uppercase">{stat.label}</div>
                 <div className="text-lg font-bold text-white tabular-nums mt-0.5">{stat.value}</div>
               </div>
             ))}
@@ -652,7 +665,7 @@ export default function SockPuppetLab() {
               <button
                 type="button"
                 onClick={handleGeneratePersona}
-                className="tactical-btn py-3 px-6 whitespace-nowrap shrink-0"
+                className="tactical-btn py-3 px-6 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className="size-4" />
                 GENERATE PERSONA
@@ -661,7 +674,7 @@ export default function SockPuppetLab() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono text-xs">
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Wilayah / Kota</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Wilayah / Kota</span>
                 <select
                   value={genConfig.regionId}
                   onChange={(e) => setGenConfig({ ...genConfig, regionId: e.target.value })}
@@ -677,7 +690,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Presentasi Gender</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Presentasi Gender</span>
                 <select
                   value={genConfig.gender}
                   onChange={(e) => setGenConfig({ ...genConfig, gender: e.target.value as PersonaGeneratorConfig["gender"] })}
@@ -690,7 +703,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Rentang Usia</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Rentang Usia</span>
                 <select
                   value={genConfig.ageRange}
                   onChange={(e) => setGenConfig({ ...genConfig, ageRange: e.target.value as PersonaGeneratorConfig["ageRange"] })}
@@ -704,7 +717,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Pola Username</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Pola Username</span>
                 <select
                   value={genConfig.usernameStyle}
                   onChange={(e) =>
@@ -721,7 +734,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5 sm:col-span-2">
-                <span className="text-gray-400 text-[10px] uppercase block">Profesi / Arketipe</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Profesi / Arketipe</span>
                 <select
                   value={genConfig.professionId}
                   onChange={(e) => setGenConfig({ ...genConfig, professionId: e.target.value })}
@@ -737,7 +750,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Minat Utama</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Minat Utama</span>
                 <select
                   value={genConfig.pinnedInterest || "random"}
                   onChange={(e) => setGenConfig({ ...genConfig, pinnedInterest: e.target.value })}
@@ -753,7 +766,7 @@ export default function SockPuppetLab() {
               </label>
 
               <label className="space-y-1.5">
-                <span className="text-gray-400 text-[10px] uppercase block">Gaya Penulisan</span>
+                <span className="text-gray-300 text-[11px] uppercase block">Gaya Penulisan</span>
                 <select
                   value={genConfig.toneId}
                   onChange={(e) => setGenConfig({ ...genConfig, toneId: e.target.value })}
@@ -911,15 +924,16 @@ export default function SockPuppetLab() {
                       <button
                         type="button"
                         onClick={() => void copyText(`h-${handle}`, handle)}
-                        className="p-1 text-gray-400 hover:text-white"
+                        className="min-h-[34px] min-w-[34px] p-1.5 text-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
                         title="Salin handle"
+                        aria-label={`Salin handle ${handle}`}
                       >
                         {copiedKey === `h-${handle}` ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleCheckHandleCollision(handle)}
-                        className="px-2 py-1 border border-cyber-border text-[10px] text-cyber-red hover:bg-cyber-red hover:text-black transition-colors flex items-center gap-1"
+                        className="min-h-[34px] px-2.5 py-1 border border-cyber-border text-[11px] text-cyber-red hover:bg-cyber-red hover:text-black transition-colors flex items-center gap-1 cursor-pointer"
                         title="Cek bentrok username di internet"
                       >
                         <Search className="size-3" />
@@ -935,14 +949,14 @@ export default function SockPuppetLab() {
                   {collisionCheck.loading ? (
                     <div className="flex items-center gap-2 text-gray-300">
                       <Loader2 className="size-4 animate-spin text-cyber-red" />
-                      Memeriksa potensi bentrokan handle "{collisionCheck.handle}" di berbagai platform...
+                      Memeriksa potensi bentrokan handle "{collisionCheck.handle}" di platform inti...
                     </div>
                   ) : collisionCheck.error ? (
                     <div className="text-red-400">{collisionCheck.error}</div>
                   ) : (
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-white font-bold">
+                        <span className="text-white font-bold tabular-nums">
                           Hasil Anti-Collision "{collisionCheck.handle}": {collisionCheck.foundCount} ditemukan aktif · {collisionCheck.blockedCount} login wall
                         </span>
                         <span
@@ -956,7 +970,7 @@ export default function SockPuppetLab() {
                         </span>
                       </div>
                       {collisionCheck.matchedPlatforms && collisionCheck.matchedPlatforms.length > 0 && (
-                        <div className="text-gray-400">
+                        <div className="text-gray-300">
                           Terdeteksi aktif di: {collisionCheck.matchedPlatforms.join(", ")}
                         </div>
                       )}
@@ -997,7 +1011,7 @@ export default function SockPuppetLab() {
               <form onSubmit={handleCreateMailbox} className="space-y-4 font-mono text-xs">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <label className="space-y-1.5">
-                    <span className="text-gray-400 text-[10px] uppercase block">Nama Lokal Email</span>
+                    <span className="text-gray-300 text-[11px] uppercase block">Nama Lokal Email</span>
                     <input
                       type="text"
                       value={localPartInput}
@@ -1008,7 +1022,7 @@ export default function SockPuppetLab() {
                   </label>
 
                   <label className="space-y-1.5">
-                    <span className="text-gray-400 text-[10px] uppercase block">Domain Aktif (Mail.tm / Mail.gw)</span>
+                    <span className="text-gray-300 text-[11px] uppercase block">Domain Aktif (Mail.tm / Mail.gw)</span>
                     <select
                       value={selectedDomain}
                       onChange={(e) => setSelectedDomain(e.target.value)}
@@ -1029,7 +1043,7 @@ export default function SockPuppetLab() {
                   </label>
 
                   <label className="space-y-1.5">
-                    <span className="text-gray-400 text-[10px] uppercase block">Password Mailbox</span>
+                    <span className="text-gray-300 text-[11px] uppercase block">Password Mailbox</span>
                     <input
                       type="text"
                       value={mailboxPasswordInput}
@@ -1040,13 +1054,13 @@ export default function SockPuppetLab() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <span className="text-gray-500">
+                  <span className="text-gray-400">
                     Akan ditautkan otomatis ke persona aktif: <strong className="text-white">{activePersona.codename}</strong>
                   </span>
                   <button
                     type="submit"
                     disabled={burnerBusy || domains.length === 0}
-                    className="tactical-btn py-3 px-6 whitespace-nowrap"
+                    className="tactical-btn py-3 px-6 whitespace-nowrap cursor-pointer"
                   >
                     {burnerBusy ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
                     AKTIFKAN BURNER MAILBOX
@@ -1058,19 +1072,19 @@ export default function SockPuppetLab() {
                 {/* Active Mailbox Bar */}
                 <div className="bg-black border border-cyber-red/40 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="text-[10px] text-cyber-red uppercase">Mailbox Burner Aktif</div>
+                    <div className="text-[11px] text-cyber-red uppercase font-semibold">Mailbox Burner Aktif</div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-bold text-white break-all">{burnerSession.address}</span>
                       <button
                         type="button"
                         onClick={() => void copyText("burner-addr", burnerSession.address)}
-                        className="px-2 py-1 border border-cyber-border text-gray-300 hover:text-white flex items-center gap-1"
+                        className="min-h-[34px] px-2.5 py-1 border border-cyber-border text-gray-200 hover:text-white flex items-center gap-1.5 cursor-pointer"
                       >
-                        {copiedKey === "burner-addr" ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                        {copiedKey === "burner-addr" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
                         Salin Email
                       </button>
                     </div>
-                    <div className="text-[11px] text-gray-500">
+                    <div className="text-[11px] text-gray-400">
                       Provider: {burnerSession.provider || "mail.tm"} · Password sesi: {burnerSession.password} · Tertaut ke {activePersona.codename}
                     </div>
                   </div>
@@ -1079,10 +1093,10 @@ export default function SockPuppetLab() {
                     <button
                       type="button"
                       onClick={() => setAutoPoll((v) => !v)}
-                      className={`px-3 py-2 border text-[11px] uppercase ${
+                      className={`min-h-[38px] px-3.5 py-2 border text-[11px] uppercase cursor-pointer tabular-nums ${
                         autoPoll
                           ? "border-emerald-500/40 text-emerald-300 bg-emerald-950/20"
-                          : "border-cyber-border text-gray-400 bg-black"
+                          : "border-cyber-border text-gray-300 bg-black"
                       }`}
                     >
                       Auto-Sync: {autoPoll ? "ON (8s)" : "OFF"}
@@ -1091,7 +1105,7 @@ export default function SockPuppetLab() {
                       type="button"
                       onClick={() => void refreshInbox(false)}
                       disabled={inboxLoading}
-                      className="px-3 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1.5"
+                      className="min-h-[38px] px-3.5 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1.5 cursor-pointer"
                     >
                       {inboxLoading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
                       Cek Inbox
@@ -1100,7 +1114,7 @@ export default function SockPuppetLab() {
                       type="button"
                       onClick={() => void handleBurnCurrentMailbox()}
                       disabled={burnerBusy}
-                      className="px-3 py-2 border border-red-500/50 bg-red-950/40 text-red-300 hover:bg-red-600 hover:text-white flex items-center gap-1.5"
+                      className="min-h-[38px] px-3.5 py-2 border border-red-500/50 bg-red-950/40 text-red-300 hover:bg-red-600 hover:text-white flex items-center gap-1.5 cursor-pointer"
                     >
                       <Flame className="size-3.5" />
                       Hanguskan
@@ -1112,14 +1126,14 @@ export default function SockPuppetLab() {
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
                   <div className="lg:col-span-2 bg-black/70 border border-cyber-border p-4 space-y-3">
                     <div className="flex items-center justify-between border-b border-cyber-border pb-2">
-                      <span className="text-white font-bold flex items-center gap-2">
+                      <span className="text-white font-bold flex items-center gap-2 tabular-nums">
                         <Inbox className="size-4 text-cyber-red" />
                         Kotak Masuk ({messages.length})
                       </span>
                     </div>
 
                     {!Array.isArray(messages) || messages.length === 0 ? (
-                      <div className="py-10 text-center text-gray-500 space-y-2">
+                      <div className="py-10 text-center text-gray-400 space-y-2">
                         <p>Belum ada pesan masuk.</p>
                         <p className="text-[11px]">Gunakan alamat di atas untuk registrasi; inbox otomatis mengecek setiap 8 detik.</p>
                       </div>
@@ -1130,7 +1144,7 @@ export default function SockPuppetLab() {
                             key={msg.id}
                             type="button"
                             onClick={() => void handleOpenMessage(msg.id)}
-                            className={`w-full text-left p-3 border transition-colors ${
+                            className={`w-full text-left p-3 border transition-colors cursor-pointer ${
                               selectedMessage?.id === msg.id
                                 ? "border-cyber-red bg-cyber-red/10"
                                 : "border-cyber-border bg-black hover:border-gray-600"
@@ -1138,10 +1152,10 @@ export default function SockPuppetLab() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-white font-bold truncate">{msg.fromName}</span>
-                              {!msg.seen && <span className="text-[10px] text-cyber-red">BARU</span>}
+                              {!msg.seen && <span className="text-[11px] text-cyber-red font-bold">BARU</span>}
                             </div>
                             <div className="text-gray-200 truncate mt-1">{msg.subject}</div>
-                            <div className="text-gray-500 truncate text-[11px] mt-0.5">{msg.intro}</div>
+                            <div className="text-gray-400 truncate text-[11px] mt-0.5">{msg.intro}</div>
                           </button>
                         ))}
                       </div>
@@ -1354,7 +1368,7 @@ export default function SockPuppetLab() {
 
               <div className="bg-black border border-cyber-border p-4 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[10px] text-gray-500 uppercase">
+                  <div className="text-[11px] text-gray-400 uppercase">
                     {totpLive.issuer || totpLive.label || "Kode 2FA Saat Ini"}
                   </div>
                   <div className="text-3xl font-bold tracking-[0.25em] text-white tabular-nums mt-1">
@@ -1365,7 +1379,7 @@ export default function SockPuppetLab() {
                   type="button"
                   onClick={() => void copyText("totp-code", totpLive.code)}
                   disabled={Boolean(totpLive.error)}
-                  className="px-3.5 py-2 border border-cyber-border text-gray-200 hover:border-cyber-red hover:text-white flex items-center gap-1.5"
+                  className="min-h-[38px] px-3.5 py-2 border border-cyber-border text-gray-200 hover:border-cyber-red hover:text-white flex items-center gap-1.5 cursor-pointer"
                 >
                   {copiedKey === "totp-code" ? <Check className="size-4 text-emerald-400" /> : <Copy className="size-4" />}
                   Salin
@@ -1380,7 +1394,7 @@ export default function SockPuppetLab() {
               </div>
 
               <label className="space-y-1.5 block">
-                <span className="text-gray-400 text-[10px] uppercase block">
+                <span className="text-gray-300 text-[11px] uppercase block">
                   Secret Base32 atau URI otpauth://totp/...
                 </span>
                 <input
@@ -1398,14 +1412,14 @@ export default function SockPuppetLab() {
                 <button
                   type="button"
                   onClick={() => setTotpInput(generateRandomBase32(16))}
-                  className="px-4 py-2.5 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-2 uppercase"
+                  className="min-h-[38px] px-4 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-2 uppercase cursor-pointer"
                 >
                   <RefreshCw className="size-3.5" /> Buat Secret Uji
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyTotpToPersona}
-                  className="px-4 py-2.5 bg-cyber-red text-black font-bold hover:bg-white flex items-center gap-2 uppercase"
+                  className="min-h-[38px] px-4 py-2 bg-cyber-red text-black font-bold hover:bg-white flex items-center gap-2 uppercase cursor-pointer"
                 >
                   <ShieldCheck className="size-3.5" /> Tautkan ke {activePersona.codename}
                 </button>
@@ -1431,13 +1445,13 @@ export default function SockPuppetLab() {
                   value={masterPassphrase}
                   onChange={(e) => setMasterPassphrase(e.target.value)}
                   placeholder="Master Passphrase (min. 6)"
-                  className="bg-black border border-cyber-border px-3 py-2 text-xs text-white focus:border-cyber-red focus:outline-none w-52"
+                  className="min-h-[38px] bg-black border border-cyber-border px-3 py-2 text-xs text-white focus:border-cyber-red focus:outline-none w-52"
                 />
                 <button
                   type="button"
                   onClick={() => void handleExportEncryptedVault()}
                   disabled={vaultBusy}
-                  className="px-3.5 py-2 bg-cyber-red text-black font-bold hover:bg-white flex items-center gap-1.5 uppercase"
+                  className="min-h-[38px] px-3.5 py-2 bg-cyber-red text-black font-bold hover:bg-white flex items-center gap-1.5 uppercase cursor-pointer"
                 >
                   <Download className="size-3.5" /> Ekspor Vault
                 </button>
@@ -1445,7 +1459,7 @@ export default function SockPuppetLab() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={vaultBusy}
-                  className="px-3.5 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1.5 uppercase"
+                  className="min-h-[38px] px-3.5 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1.5 uppercase cursor-pointer"
                 >
                   <Upload className="size-3.5" /> Buka Vault
                 </button>
@@ -1460,11 +1474,11 @@ export default function SockPuppetLab() {
             </div>
 
             {vaultPersonas.length === 0 ? (
-              <div className="py-10 text-center text-gray-500 space-y-2">
-                <Lock className="size-8 mx-auto text-gray-600" />
+              <div className="py-10 text-center text-gray-400 space-y-2">
+                <Lock className="size-8 mx-auto text-gray-500" />
                 <p>Belum ada persona yang disimpan ke Vault RAM sesi ini.</p>
                 <p className="text-[11px]">
-                  Klik &quot;Simpan ke Vault&quot; di tab Generator atau buka berkas <code className="text-gray-300">.jstvault.json</code> menggunakan Master Passphrase.
+                  Klik &quot;Simpan ke Vault&quot; di tab Generator atau buka berkas <code className="text-gray-200">.jstvault.json</code> menggunakan Master Passphrase.
                 </p>
               </div>
             ) : (
@@ -1484,7 +1498,7 @@ export default function SockPuppetLab() {
                           <div className="flex items-center gap-2">
                             <span className="text-cyber-red font-bold">{vp.codename}</span>
                             <span className="text-white font-bold">{vp.fullName}</span>
-                            {isActive && <span className="text-[10px] text-emerald-400">[AKTIF]</span>}
+                            {isActive && <span className="text-[11px] text-emerald-400">[AKTIF]</span>}
                           </div>
                           <div className="text-gray-400 text-[11px] mt-0.5">
                             {vp.city} ({vp.timezone}) · Handle utama: {vp.usernameCandidates[0]}
@@ -1495,14 +1509,14 @@ export default function SockPuppetLab() {
                           <button
                             type="button"
                             onClick={() => setActivePersona(vp)}
-                            className="px-3 py-1.5 border border-cyber-border bg-black text-gray-200 hover:border-cyber-red flex items-center gap-1"
+                            className="min-h-[36px] px-3 py-1.5 border border-cyber-border bg-black text-gray-200 hover:border-cyber-red flex items-center gap-1 cursor-pointer"
                           >
                             <Unlock className="size-3.5" /> Pilih
                           </button>
                           <button
                             type="button"
                             onClick={() => setRevealedIds((r) => ({ ...r, [vp.id]: !r[vp.id] }))}
-                            className="px-3 py-1.5 border border-cyber-border bg-black text-gray-200 hover:border-cyber-red flex items-center gap-1"
+                            className="min-h-[36px] px-3 py-1.5 border border-cyber-border bg-black text-gray-200 hover:border-cyber-red flex items-center gap-1 cursor-pointer"
                           >
                             {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                             {revealed ? "Tutup Rahasia" : "Lihat Kredensial"}
@@ -1510,8 +1524,9 @@ export default function SockPuppetLab() {
                           <button
                             type="button"
                             onClick={() => setVaultPersonas((prev) => prev.filter((item) => item.id !== vp.id))}
-                            className="px-2.5 py-1.5 border border-red-500/40 text-red-400 hover:bg-red-600 hover:text-white"
+                            className="min-h-[36px] min-w-[36px] px-2.5 py-1.5 border border-red-500/40 text-red-400 hover:bg-red-600 hover:text-white flex items-center justify-center cursor-pointer"
                             title="Hapus dari Vault"
+                            aria-label={`Hapus ${vp.codename} dari Vault`}
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -1521,15 +1536,15 @@ export default function SockPuppetLab() {
                       {revealed && (
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 border-t border-cyber-border pt-3 text-[11px]">
                           <div className="bg-black border border-cyber-border p-2.5">
-                            <div className="text-gray-500">Burner Email</div>
+                            <div className="text-gray-400">Burner Email</div>
                             <div className="text-white break-all mt-0.5">{vp.burnerEmail || "Belum ditautkan"}</div>
                           </div>
                           <div className="bg-black border border-cyber-border p-2.5">
-                            <div className="text-gray-500">Vault Password</div>
+                            <div className="text-gray-400">Vault Password</div>
                             <div className="text-white break-all mt-0.5">{vp.vaultPassword || "Belum dibuat"}</div>
                           </div>
                           <div className="bg-black border border-cyber-border p-2.5">
-                            <div className="text-gray-500">TOTP Secret</div>
+                            <div className="text-gray-400">TOTP Secret</div>
                             <div className="text-white break-all mt-0.5">{vp.totpSecret || "Belum ditautkan"}</div>
                           </div>
                         </div>
@@ -1550,7 +1565,7 @@ export default function SockPuppetLab() {
           <div className="tactical-card p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-cyber-border pb-4">
               <div>
-                <div className="text-[10px] text-cyber-red uppercase">Audit Kompartementalisasi Persona</div>
+                <div className="text-[11px] text-cyber-red uppercase font-semibold">Audit Kompartementalisasi Persona</div>
                 <h3 className="text-xl font-bold text-white mt-0.5">
                   {activePersona.codename} — {activePersona.fullName}
                 </h3>
@@ -1588,10 +1603,10 @@ export default function SockPuppetLab() {
                       key={plat}
                       type="button"
                       onClick={() => handleToggleAssignedPlatform(plat)}
-                      className={`px-3 py-1.5 border transition-colors ${
+                      className={`min-h-[36px] px-3 py-1.5 border transition-colors cursor-pointer ${
                         selected
                           ? "bg-cyber-red text-black border-cyber-red font-bold"
-                          : "bg-black text-gray-400 border-cyber-border hover:text-white"
+                          : "bg-black text-gray-300 border-cyber-border hover:text-white hover:border-gray-500"
                       }`}
                     >
                       {plat}
@@ -1614,7 +1629,7 @@ export default function SockPuppetLab() {
                     handleToggleAssignedPlatform(customPlatformInput);
                     setCustomPlatformInput("");
                   }}
-                  className="px-4 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1 shrink-0"
+                  className="min-h-[38px] px-4 py-2 border border-cyber-border bg-black text-white hover:border-cyber-red flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   <Plus className="size-3.5" /> Tambah
                 </button>
@@ -1646,7 +1661,7 @@ export default function SockPuppetLab() {
                   key={item.key}
                   type="button"
                   onClick={() => handleToggleChecklistItem(item.key)}
-                  className={`text-left p-5 border transition-colors flex items-start gap-3.5 ${
+                  className={`text-left p-5 border transition-colors flex items-start gap-3.5 cursor-pointer ${
                     checked
                       ? "bg-cyber-red/5 border-cyber-red/60"
                       : "bg-cyber-card/70 border-cyber-border hover:border-gray-600"
@@ -1661,10 +1676,10 @@ export default function SockPuppetLab() {
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-cyber-red uppercase">{item.phase}</span>
+                      <span className="text-[11px] text-cyber-red uppercase font-semibold">{item.phase}</span>
                     </div>
                     <div className="text-white font-bold leading-snug">{item.label}</div>
-                    <p className="text-[11px] text-gray-400 leading-relaxed">{item.hint}</p>
+                    <p className="text-[11px] text-gray-300 leading-relaxed">{item.hint}</p>
                   </div>
                 </button>
               );

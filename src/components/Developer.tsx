@@ -211,16 +211,16 @@ export default function Developer() {
             </h2>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider border transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] px-3.5 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selectedCategory === cat
                     ? "bg-cyber-red text-black border-cyber-red font-bold"
-                    : "bg-black/60 text-gray-400 border-cyber-border hover:text-white"
+                    : "bg-black/60 text-gray-300 border-cyber-border hover:text-white hover:border-gray-500"
                 }`}
               >
                 {cat}

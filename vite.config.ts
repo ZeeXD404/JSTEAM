@@ -17,6 +17,9 @@ export default defineConfig(() => {
       jstObfuscatorPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
+        workbox: {
+          navigateFallbackDenylist: [/^\/api\//]
+        },
         manifest: {
           name: 'JST-OSINT V.1',
           short_name: 'JST-OSINT',

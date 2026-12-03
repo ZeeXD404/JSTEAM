@@ -171,10 +171,10 @@ export default function LeakChecker() {
   return (
     <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           Audit Kebocoran Kredensial
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           Zero-Knowledge k-Anonymity Breach Check &amp; Offline Secret Scanner
         </p>
       </div>
@@ -184,8 +184,8 @@ export default function LeakChecker() {
         <button
           type="button"
           onClick={() => setMode("password")}
-          className={`py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors ${
-            mode === "password" ? "bg-cyber-red text-black font-bold" : "text-gray-400 hover:text-white"
+          className={`min-h-[42px] py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            mode === "password" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
           <KeyRound className="size-4" /> CEK PASSWORD
@@ -193,8 +193,8 @@ export default function LeakChecker() {
         <button
           type="button"
           onClick={() => setMode("secret")}
-          className={`py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors ${
-            mode === "secret" ? "bg-cyber-red text-black font-bold" : "text-gray-400 hover:text-white"
+          className={`min-h-[42px] py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            mode === "secret" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
           <FileWarning className="size-4" /> SCANNER API KEY
@@ -203,7 +203,7 @@ export default function LeakChecker() {
 
       {mode === "password" ? (
         <div className="max-w-3xl mx-auto space-y-6">
-          <div className="tactical-card p-4 bg-emerald-500/5 border-emerald-500/30 flex items-start gap-3 font-mono text-[11px] text-emerald-300">
+          <div className="tactical-card p-4 bg-emerald-500/5 border-emerald-500/30 flex items-start gap-3 font-mono text-xs text-emerald-300">
             <Lock className="size-4 shrink-0 mt-0.5" />
             <span>
               PRIVASI k-ANONYMITY: Password Anda di-hash secara lokal di browser. Hanya 5 karakter awal hash SHA-1 yang
@@ -223,7 +223,7 @@ export default function LeakChecker() {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-2.5 text-gray-400 hover:text-white cursor-pointer"
                 title={showPassword ? "Sembunyikan" : "Tampilkan"}
               >
                 {showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
@@ -244,7 +244,7 @@ export default function LeakChecker() {
           {audit && (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
               <div
-                className={`tactical-card p-6 border ${
+                className={`tactical-card p-5 sm:p-6 border ${
                   audit.breachCount > 0
                     ? "border-red-500/60 bg-red-500/5"
                     : "border-emerald-500/40 bg-emerald-500/5"
@@ -257,20 +257,20 @@ export default function LeakChecker() {
                     <ShieldCheck className="size-10 text-emerald-400 shrink-0" />
                   )}
                   <div>
-                    <div className="text-[10px] font-mono text-gray-400 uppercase">Status_Kebocoran_Publik</div>
-                    <div className="text-xl font-mono font-bold text-white">
+                    <div className="text-[11px] font-mono text-gray-400 uppercase">Status_Kebocoran_Publik</div>
+                    <div className="text-xl font-mono font-bold text-white tabular-nums">
                       {audit.breachCount > 0
                         ? `BOCOR ${audit.breachCount.toLocaleString("id-ID")} KALI DI DATABASE PUBLIK`
                         : "TIDAK DITEMUKAN DI DATABASE KEBOCORAN"}
                     </div>
-                    <div className="text-[10px] font-mono text-gray-400 mt-1">
+                    <div className="text-[11px] font-mono text-gray-400 mt-1 tabular-nums">
                       Prefix k-Anonymity terkirim: {audit.prefix5}*****
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="tactical-card p-6 space-y-4 font-mono">
+              <div className="tactical-card p-5 sm:p-6 space-y-4 font-mono tabular-nums">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyber-border pb-3">
                   <span className="text-xs font-bold text-cyber-red uppercase tracking-widest">
                     ANALISIS_ENTROPI_&_KEKUATAN
@@ -283,7 +283,7 @@ export default function LeakChecker() {
                 {audit.warnings.length > 0 ? (
                   <ul className="space-y-2 text-xs text-yellow-300">
                     {audit.warnings.map((w, i) => (
-                      <li key={i} className="flex items-start gap-2 bg-black/30 p-2.5 border border-yellow-500/20">
+                      <li key={i} className="flex items-start gap-2 bg-black/30 p-3 border border-yellow-500/20">
                         <AlertTriangle className="size-4 shrink-0 mt-0.5 text-yellow-400" />
                         <span>{w}</span>
                       </li>
@@ -301,7 +301,7 @@ export default function LeakChecker() {
         </div>
       ) : (
         <div className="max-w-4xl mx-auto space-y-6">
-          <div className="tactical-card p-4 bg-emerald-500/5 border-emerald-500/30 flex items-start gap-3 font-mono text-[11px] text-emerald-300">
+          <div className="tactical-card p-4 bg-emerald-500/5 border-emerald-500/30 flex items-start gap-3 font-mono text-xs text-emerald-300">
             <Lock className="size-4 shrink-0 mt-0.5" />
             <span>
               PEMINDAIAN 100% LOKAL (OFFLINE): Tempel isi file konfigurasi, .env, atau potongan log untuk mendeteksi API
@@ -315,7 +315,7 @@ export default function LeakChecker() {
               value={snippet}
               onChange={(e) => setSnippet(e.target.value)}
               placeholder="Tempel teks .env, log, atau kode di sini untuk audit kebocoran kredensial..."
-              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white focus:outline-none focus:border-cyber-red transition-colors"
+              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red transition-colors"
             />
             <button type="submit" disabled={!snippet.trim()} className="tactical-btn w-full sm:w-64">
               <Search className="size-5" /> PINDAI_SECRET_LOKAL
@@ -323,7 +323,7 @@ export default function LeakChecker() {
           </form>
 
           {secretFindings && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="tactical-card p-6 space-y-4 font-mono">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="tactical-card p-5 sm:p-6 space-y-4 font-mono tabular-nums">
               <h3 className="text-xs font-bold text-cyber-red uppercase tracking-widest">
                 HASIL_AUDIT_SECRET ({secretFindings.length} TEMUAN)
               </h3>
@@ -332,16 +332,16 @@ export default function LeakChecker() {
                   {secretFindings.map((item, i) => (
                     <div
                       key={i}
-                      className="p-3 bg-black/40 border border-cyber-border/70 flex flex-wrap items-center justify-between gap-2"
+                      className="p-3.5 bg-black/40 border border-cyber-border/70 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
                         <div className="text-white font-bold">{item.type}</div>
-                        <div className="text-[11px] text-gray-400">
+                        <div className="text-[11px] text-gray-400 mt-0.5">
                           Baris #{item.line} • Potongan: {item.maskedMatch}
                         </div>
                       </div>
                       <span
-                        className={`px-2 py-0.5 text-[10px] border ${
+                        className={`px-2.5 py-1 text-[11px] border ${
                           item.severity === "KRITIS"
                             ? "border-red-500/50 bg-red-500/10 text-red-400"
                             : item.severity === "TINGGI"

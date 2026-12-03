@@ -1,6 +1,7 @@
 import { CapacitorHttp, HttpOptions, HttpResponse } from "@capacitor/core";
 import CryptoJS from "crypto-js";
 import {
+  UsernameScanOptions,
   UsernameScanResult,
   IPInfo,
   DNSRecord,
@@ -19,9 +20,30 @@ import {
   BurnerMessageSummary,
   BurnerMessageDetail
 } from "../types";
+import {
+  USERNAME_CATALOG,
+  CalibratedSiteDef,
+  HandlePlan,
+  buildAdvancedHandlePlan,
+  evaluateCalibratedSite,
+  extractMetaShared,
+  extractPivotsFromText,
+  extractTitleShared,
+  runWithConcurrency,
+  sanitizeHttpUrlShared
+} from "../shared/usernameCatalog";
+import { buildDeepSocialIntel } from "../shared/socialAnalyzer";
+import {
+  HostCookieJar,
+  HostPacer,
+  buildBrowserHtmlHeaders,
+  buildBrowserJsonHeaders,
+  buildPlatformApiHeaders,
+  pickStealthProfile
+} from "../shared/httpStealth";
 
 const BROWSER_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 function getHeader(headers: Record<string, string> | undefined, target: string): string | null {
   if (!headers) return null;
@@ -190,104 +212,113 @@ function extractTitle(content: string): string | undefined {
 
 // ==================== 1. USERNAME SCAN ====================
 
-interface HandlePlan {
-  hasSpaces: boolean;
-  fullName: string;
-  generalHandles: string[];
-  noDotHandles: string[];
-  subdomainHandles: string[];
-}
-
-function buildHandlePlan(rawInput: string): HandlePlan {
-  const normalized = rawInput.trim().replace(/\s+/g, " ");
-  const hasSpaces = /\s/.test(normalized);
-
-  if (!hasSpaces) {
-    const clean = normalized.replace(/^@+/, "");
-    const safeSub = clean.toLowerCase().replace(/[^a-z0-9-]/g, "");
-    return {
-      hasSpaces: false,
-      fullName: clean,
-      generalHandles: [clean],
-      noDotHandles: [clean],
-      subdomainHandles: safeSub ? [safeSub] : []
-    };
-  }
-
-  const tokens = normalized
-    .toLowerCase()
-    .split(/\s+/)
-    .map((t) => t.replace(/[^a-z0-9]/g, ""))
-    .filter(Boolean);
-
-  if (tokens.length === 0) {
-    return { hasSpaces: true, fullName: normalized, generalHandles: [], noDotHandles: [], subdomainHandles: [] };
-  }
-
-  const dedupe = (list: string[]) => Array.from(new Set(list.filter(Boolean)));
-  return {
-    hasSpaces: true,
-    fullName: normalized,
-    generalHandles: dedupe([tokens.join(""), tokens.join("."), tokens.join("_"), tokens.join("-")]),
-    noDotHandles: dedupe([tokens.join(""), tokens.join("_"), tokens.join("-")]),
-    subdomainHandles: dedupe([tokens.join(""), tokens.join("-")])
-  };
-}
-
-async function nativeProbeInstagram(handle: string): Promise<UsernameScanResult> {
+async function nativeProbeInstagram(
+  handle: string,
+  cookieJar: HostCookieJar,
+  pacer: HostPacer
+): Promise<UsernameScanResult> {
   const start = Date.now();
   const encoded = encodeURIComponent(handle);
   const profileUrl = `https://www.instagram.com/${encoded}/`;
+  const apiUrl = `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encoded}`;
+  const profile = pickStealthProfile(true);
 
-  try {
-    const apiRes = await nativeRequest({
-      url: `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encoded}`,
-      method: "GET",
-      headers: {
-        "User-Agent": BROWSER_UA,
-        "X-IG-App-ID": "936619743392459",
-        "X-Requested-With": "XMLHttpRequest",
-        Referer: "https://www.instagram.com/",
-        Accept: "application/json"
+  const tryNativeWebApi = async (): Promise<UsernameScanResult | "fallback" | "retry_with_cookie"> => {
+    try {
+      await pacer.pace(apiUrl, 320, 320);
+      const apiRes = await nativeRequest({
+        url: apiUrl,
+        method: "GET",
+        headers: buildBrowserJsonHeaders(apiUrl, {
+          profile,
+          referer: "https://www.instagram.com/",
+          origin: "https://www.instagram.com",
+          cookie: cookieJar.getHeader(apiUrl),
+          extra: {
+            "X-IG-App-ID": "936619743392459",
+            "X-Requested-With": "XMLHttpRequest"
+          }
+        })
+      });
+      const setCookie = getHeader(apiRes.headers, "set-cookie");
+      cookieJar.capture(apiUrl, setCookie);
+
+      const json = asJson<any>(apiRes.data);
+      const user = json?.data?.user;
+      if (apiRes.status === 200 && user?.username) {
+        const bio = typeof user.biography === "string" && user.biography ? user.biography.slice(0, 220) : undefined;
+        const extUrl = sanitizeHttpUrlShared(user.external_url);
+        const bioUrls = Array.isArray(user.bio_links) ? user.bio_links.map((l: any) => l?.url).filter(Boolean) : [];
+        const pivots = extractPivotsFromText(
+          [user.full_name, user.biography],
+          "instagram.com",
+          [...(extUrl ? [extUrl] : []), ...bioUrls]
+        );
+        if (user.full_name) pivots.realName = String(user.full_name);
+
+        return {
+          name: "Instagram",
+          url: `https://www.instagram.com/${encodeURIComponent(user.username)}/`,
+          exists: true,
+          matchedHandle: user.username,
+          category: "Social",
+          status: 200,
+          latencyMs: Date.now() - start,
+          title: user.full_name ? `${user.full_name} (@${user.username})` : `@${user.username}`,
+          bio,
+          avatar: sanitizeHttpUrlShared(user.profile_pic_url_hd || user.profile_pic_url),
+          confidence: 99,
+          proofLevel: "API_CONFIRMED",
+          pivots
+        };
       }
-    });
-    const json = asJson<any>(apiRes.data);
-    const user = json?.data?.user;
-    if (apiRes.status === 200 && user?.username) {
-      return {
-        name: "Instagram",
-        url: `https://www.instagram.com/${encodeURIComponent(user.username)}/`,
-        exists: true,
-        matchedHandle: user.username,
-        category: "Social",
-        status: 200,
-        latencyMs: Date.now() - start,
-        title: user.full_name ? `${user.full_name} (@${user.username})` : `@${user.username}`,
-        bio: typeof user.biography === "string" && user.biography ? user.biography.slice(0, 200) : undefined,
-        avatar: sanitizeHttpUrl(user.profile_pic_url_hd || user.profile_pic_url)
-      };
+      if (apiRes.status === 404) {
+        return {
+          name: "Instagram",
+          url: profileUrl,
+          exists: false,
+          category: "Social",
+          status: 404,
+          latencyMs: Date.now() - start,
+          confidence: 0,
+          proofLevel: "NOT_FOUND"
+        };
+      }
+      if (!cookieJar.getHeader(apiUrl) && Boolean(setCookie)) {
+        return "retry_with_cookie";
+      }
+    } catch {
+      // fallback below
     }
-    if (apiRes.status === 404) {
-      return { name: "Instagram", url: profileUrl, exists: false, category: "Social", status: 404, latencyMs: Date.now() - start };
-    }
-  } catch {
-    // fallback below
+    return "fallback";
+  };
+
+  const firstApi = await tryNativeWebApi();
+  if (typeof firstApi === "object") return firstApi;
+  if (firstApi === "retry_with_cookie") {
+    const secondApi = await tryNativeWebApi();
+    if (typeof secondApi === "object") return secondApi;
   }
 
   try {
+    const hadCookieBefore = Boolean(cookieJar.getHeader(profileUrl));
+    await pacer.pace(profileUrl, 320, 320);
     const res = await nativeRequest({
       url: profileUrl,
       method: "GET",
-      headers: {
-        "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-        "Accept-Language": "en-US,en;q=0.9"
-      }
+      headers: buildBrowserHtmlHeaders(profileUrl, {
+        profile,
+        referer: "https://www.google.com/",
+        cookie: cookieJar.getHeader(profileUrl)
+      })
     });
+    cookieJar.capture(profileUrl, getHeader(res.headers, "set-cookie"));
+
     const content = asText(res.data);
     const lower = content.toLowerCase();
-    const ogTitle = extractMeta(content, "og:title") || extractTitle(content);
-    const ogDesc = extractMeta(content, "og:description") || extractMeta(content, "description");
-    const ogImg = sanitizeHttpUrl(extractMeta(content, "og:image"));
+    const ogTitle = extractMetaShared(content, "og:title") || extractTitleShared(content);
+    const ogDesc = extractMetaShared(content, "og:description") || extractMetaShared(content, "description");
+    const ogImg = sanitizeHttpUrlShared(extractMetaShared(content, "og:image"));
 
     const hasProfileMarkers =
       Boolean(ogTitle && ogTitle.toLowerCase().includes(`(@${handle.toLowerCase()})`)) ||
@@ -304,15 +335,47 @@ async function nativeProbeInstagram(handle: string): Promise<UsernameScanResult>
         latencyMs: Date.now() - start,
         title: ogTitle,
         bio: ogDesc,
-        avatar: ogImg
+        avatar: ogImg,
+        confidence: 92,
+        proofLevel: "MARKER_VERIFIED",
+        pivots: extractPivotsFromText([ogTitle, ogDesc], "instagram.com")
       };
     }
 
-    if (res.status === 404 || lower.includes("page not found") || lower.includes("halaman ini tidak tersedia")) {
-      return { name: "Instagram", url: profileUrl, exists: false, category: "Social", status: 404, latencyMs: Date.now() - start };
+    if (
+      res.status === 404 ||
+      lower.includes("page not found") ||
+      lower.includes("halaman ini tidak tersedia") ||
+      lower.includes("sorry, this page isn't available")
+    ) {
+      return {
+        name: "Instagram",
+        url: profileUrl,
+        exists: false,
+        category: "Social",
+        status: 404,
+        latencyMs: Date.now() - start,
+        confidence: 0,
+        proofLevel: "NOT_FOUND"
+      };
     }
 
-    if (res.url?.toLowerCase().includes("accounts/login") || res.status === 401 || res.status === 403 || res.status === 429 || lower.includes("login • instagram")) {
+    if (!hadCookieBefore && Boolean(cookieJar.getHeader(apiUrl))) {
+      const cookieRetry = await tryNativeWebApi();
+      if (typeof cookieRetry === "object") return cookieRetry;
+    }
+
+    const decodedLowerTitle = (ogTitle || "").toLowerCase();
+    if (
+      res.url?.toLowerCase().includes("accounts/login") ||
+      res.status === 401 ||
+      res.status === 403 ||
+      res.status === 429 ||
+      decodedLowerTitle.includes("login • instagram") ||
+      decodedLowerTitle.includes("masuk • instagram") ||
+      lower.includes("login • instagram") ||
+      lower.includes("masuk • instagram")
+    ) {
       return {
         name: "Instagram",
         url: profileUrl,
@@ -322,7 +385,9 @@ async function nativeProbeInstagram(handle: string): Promise<UsernameScanResult>
         note: "Dibatasi login wall Instagram — verifikasi manual atau via Google",
         category: "Social",
         status: res.status,
-        latencyMs: Date.now() - start
+        latencyMs: Date.now() - start,
+        confidence: 0,
+        proofLevel: "LOGIN_WALL"
       };
     }
   } catch {
@@ -337,51 +402,162 @@ async function nativeProbeInstagram(handle: string): Promise<UsernameScanResult>
     matchedHandle: handle,
     note: "Koneksi Instagram dibatasi/timeout — cek langsung atau via Google",
     category: "Social",
-    latencyMs: Date.now() - start
+    latencyMs: Date.now() - start,
+    confidence: 0,
+    proofLevel: "LOGIN_WALL"
   };
 }
 
-async function nativeProbeGitHub(plan: HandlePlan): Promise<UsernameScanResult> {
+function parseNativeGitHubHtmlProfile(html: string, handle: string, latencyMs: number): UsernameScanResult | null {
+  const lower = html.toLowerCase();
+  if (lower.includes("page not found") || lower.includes("this is not the web page you are looking for")) {
+    return null;
+  }
+  const ogTitle = extractMetaShared(html, "og:title") || extractTitleShared(html);
+  const ogImg = sanitizeHttpUrlShared(extractMetaShared(html, "og:image"));
+  const ogDesc = extractMetaShared(html, "description") || extractMetaShared(html, "og:description");
+  const nameMatch = html.match(/itemprop=["']name["'][^>]*>\s*([^<]+?)\s*<\/span>/i);
+  const bioAttrMatch = html.match(/data-bio-text=["']([^"']+)["']/i);
+  const bioDivMatch = html.match(/<div[^>]+class=["'][^"']*user-profile-bio[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  const locLiMatch = html.match(/<li[^>]+itemprop=["']homeLocation["'][^>]*>([\s\S]*?)<\/li>/i);
+  const orgLiMatch = html.match(/<li[^>]+itemprop=["']worksFor["'][^>]*>([\s\S]*?)<\/li>/i);
+  const urlLiMatch = html.match(/<li[^>]+itemprop=["']url["'][^>]*>([\s\S]*?)<\/li>/i);
+  const locMatch = locLiMatch?.[1]?.match(/<(?:span|div)[^>]*>\s*([^<]+?)\s*<\/(?:span|div)>/i) || locLiMatch?.[0]?.match(/aria-label=["']Home location:\s*([^"']+)["']/i);
+  const orgWorkMatch = orgLiMatch?.[1]?.match(/<(?:span|div)[^>]*>\s*([^<]+?)\s*<\/(?:span|div)>/i) || orgLiMatch?.[0]?.match(/aria-label=["']Organization:\s*([^"']+)["']/i);
+  const urlItemMatch = urlLiMatch?.[1]?.match(/href=["'](https?:\/\/[^"']+)["']/i);
+  const xLinkMatch = html.match(/href=["']https?:\/\/(?:twitter\.com|x\.com)\/([A-Za-z0-9_]{1,20})["']/i);
+
+  const realName = nameMatch?.[1]?.trim();
+  const bio = bioAttrMatch?.[1]?.trim() || bioDivMatch?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || ogDesc;
+  const location = locMatch?.[1]?.trim();
+  const company = orgWorkMatch?.[1]?.trim();
+  const extraUrls: string[] = [];
+  if (urlItemMatch?.[1]) extraUrls.push(urlItemMatch[1]);
+  if (xLinkMatch?.[1]) extraUrls.push(`https://x.com/${xLinkMatch[1]}`);
+
+  const pivots = extractPivotsFromText([realName, bio, company, location], "github.com", extraUrls);
+  if (realName) pivots.realName = realName;
+  if (location) pivots.location = location;
+  if (xLinkMatch?.[1] && !pivots.handles.includes(xLinkMatch[1])) {
+    pivots.handles.unshift(xLinkMatch[1]);
+  }
+
+  return {
+    name: "GitHub",
+    url: `https://github.com/${encodeURIComponent(handle)}`,
+    exists: true,
+    matchedHandle: handle,
+    category: "Developer",
+    status: 200,
+    latencyMs,
+    title: realName ? `${realName} (@${handle})` : ogTitle || `@${handle}`,
+    bio: bio?.slice(0, 220),
+    avatar: ogImg,
+    confidence: 95,
+    proofLevel: "MARKER_VERIFIED",
+    note: "Verifikasi HTML publik (fallback limit API GitHub)",
+    pivots
+  };
+}
+
+async function nativeProbeGitHub(
+  plan: HandlePlan,
+  mode: "standard" | "deep",
+  pacer: HostPacer
+): Promise<UsernameScanResult> {
   const start = Date.now();
-  for (const handle of plan.noDotHandles.slice(0, 3)) {
+  const limit = mode === "deep" ? 5 : 3;
+  const ghHeaders = buildPlatformApiHeaders("github", "android");
+  let apiRateLimited = false;
+
+  for (const handle of plan.noDotHandles.slice(0, limit)) {
     try {
+      const apiUrl = `https://api.github.com/users/${encodeURIComponent(handle)}`;
+      await pacer.pace(apiUrl, 120, 140);
       const res = await nativeRequest({
-        url: `https://api.github.com/users/${encodeURIComponent(handle)}`,
+        url: apiUrl,
         method: "GET",
-        headers: { "User-Agent": "JST-OSINT-APK", Accept: "application/vnd.github+json" }
+        headers: ghHeaders
       });
       const json = asJson<any>(res.data);
       if (res.status === 200 && json?.login) {
+        const extraUrls: string[] = [];
+        if (json.blog) extraUrls.push(String(json.blog));
+        if (json.twitter_username) extraUrls.push(`https://x.com/${json.twitter_username}`);
+        const pivots = extractPivotsFromText(
+          [json.name, json.bio, json.email, json.company, json.location],
+          "github.com",
+          extraUrls
+        );
+        if (json.name) pivots.realName = String(json.name);
+        if (json.location) pivots.location = String(json.location);
+        if (json.email && !pivots.emails.includes(String(json.email).toLowerCase())) {
+          pivots.emails.unshift(String(json.email).toLowerCase());
+        }
+        if (json.twitter_username && !pivots.handles.includes(String(json.twitter_username))) {
+          pivots.handles.unshift(String(json.twitter_username));
+        }
+
         return {
           name: "GitHub",
-          url: sanitizeHttpUrl(json.html_url) || `https://github.com/${encodeURIComponent(json.login)}`,
+          url: sanitizeHttpUrlShared(json.html_url) || `https://github.com/${encodeURIComponent(json.login)}`,
           exists: true,
           matchedHandle: json.login,
           category: "Developer",
           status: 200,
           latencyMs: Date.now() - start,
           title: json.name ? `${json.name} (@${json.login})` : json.login,
-          bio: json.bio || `${json.public_repos ?? 0} repos • ${json.followers ?? 0} followers`,
-          avatar: sanitizeHttpUrl(json.avatar_url)
+          bio: json.bio || `${json.public_repos ?? 0} repos · ${json.followers ?? 0} followers`,
+          avatar: sanitizeHttpUrlShared(json.avatar_url),
+          confidence: 99,
+          proofLevel: "API_CONFIRMED",
+          pivots
         };
       }
+      if (res.status === 403 || res.status === 429) {
+        apiRateLimited = true;
+        break;
+      }
     } catch {
-      continue;
+      apiRateLimited = true;
+      break;
     }
   }
 
-  if (plan.hasSpaces) {
+  if (apiRateLimited) {
+    for (const handle of plan.noDotHandles.slice(0, limit)) {
+      try {
+        const htmlUrl = `https://github.com/${encodeURIComponent(handle)}`;
+        await pacer.pace(htmlUrl, 180, 200);
+        const htmlRes = await nativeRequest({
+          url: htmlUrl,
+          method: "GET",
+          headers: buildBrowserHtmlHeaders(htmlUrl)
+        });
+        if (htmlRes.status === 200) {
+          const parsed = parseNativeGitHubHtmlProfile(asText(htmlRes.data), handle, Date.now() - start);
+          if (parsed) return parsed;
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  if (!apiRateLimited && (plan.hasSpaces || mode === "deep")) {
     try {
+      const searchUrl = `https://api.github.com/search/users?q=${encodeURIComponent(plan.fullName)}&per_page=1`;
+      await pacer.pace(searchUrl, 120, 140);
       const sRes = await nativeRequest({
-        url: `https://api.github.com/search/users?q=${encodeURIComponent(plan.fullName)}&per_page=1`,
+        url: searchUrl,
         method: "GET",
-        headers: { "User-Agent": "JST-OSINT-APK", Accept: "application/vnd.github+json" }
+        headers: ghHeaders
       });
       const topUser = asJson<any>(sRes.data)?.items?.[0];
       if (sRes.status === 200 && topUser?.login) {
         return {
           name: "GitHub",
-          url: sanitizeHttpUrl(topUser.html_url) || `https://github.com/${encodeURIComponent(topUser.login)}`,
+          url: sanitizeHttpUrlShared(topUser.html_url) || `https://github.com/${encodeURIComponent(topUser.login)}`,
           exists: true,
           matchedHandle: topUser.login,
           note: `Cocok via pencarian nama "${plan.fullName}"`,
@@ -389,7 +565,9 @@ async function nativeProbeGitHub(plan: HandlePlan): Promise<UsernameScanResult> 
           status: 200,
           latencyMs: Date.now() - start,
           title: `@${topUser.login}`,
-          avatar: sanitizeHttpUrl(topUser.avatar_url)
+          avatar: sanitizeHttpUrlShared(topUser.avatar_url),
+          confidence: 88,
+          proofLevel: "API_CONFIRMED"
         };
       }
     } catch {
@@ -403,267 +581,78 @@ async function nativeProbeGitHub(plan: HandlePlan): Promise<UsernameScanResult> 
     exists: false,
     category: "Developer",
     status: 404,
-    latencyMs: Date.now() - start
+    latencyMs: Date.now() - start,
+    confidence: 0,
+    proofLevel: "NOT_FOUND"
   };
 }
 
-export async function nativeScanUsername(rawUsername: string): Promise<UsernameScanResult[]> {
-  const plan = buildHandlePlan(rawUsername);
+export async function nativeScanUsername(
+  rawUsername: string,
+  options?: UsernameScanOptions
+): Promise<UsernameScanResult[]> {
+  const mode: "standard" | "deep" = options?.mode === "deep" ? "deep" : "standard";
+  const plan = buildAdvancedHandlePlan(rawUsername, mode);
   if (plan.generalHandles.length === 0) return [];
 
-  type SiteDef = {
-    name: string;
-    category: string;
-    handleGroup?: "general" | "noDot" | "subdomain";
-    buildUrl: (e: string) => string;
-    buildDisplayUrl?: (e: string) => string;
-    type: "status" | "json" | "text" | "custom";
-    errorText?: string;
-    check?: (
-      res: HttpResponse,
-      content: string,
-      finalUrl: string,
-      handle: string
-    ) => boolean | { exists: boolean; blocked?: boolean; note?: string };
-  };
+  const cookieJar = new HostCookieJar();
+  const pacer = new HostPacer();
 
-  const sites: SiteDef[] = [
-    {
-      name: "TikTok",
-      category: "Social",
-      handleGroup: "general",
-      buildUrl: (e) => `https://www.tiktok.com/@${e}`,
-      type: "custom",
-      check: (res, content, finalUrl) => {
-        const lower = content.toLowerCase();
-        if (lower.includes("couldn't find this account") || lower.includes("page not available")) return false;
-        if (res.status === 403 || res.status === 429 || finalUrl.toLowerCase().includes("login")) {
-          return { exists: false, blocked: true, note: "Proteksi anti-bot TikTok" };
-        }
-        return res.status === 200 && (lower.includes(`"uniqueid"`) || lower.includes("followers"));
-      }
-    },
-    {
-      name: "Twitter (X)",
-      category: "Social",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://x.com/${e}`,
-      type: "custom",
-      check: (res, content, finalUrl) => {
-        const lower = content.toLowerCase();
-        if (lower.includes("this account doesn’t exist") || lower.includes("this account doesn't exist")) return false;
-        if (res.status === 403 || res.status === 429 || finalUrl.toLowerCase().includes("/i/flow/login")) {
-          return { exists: false, blocked: true, note: "X/Twitter membutuhkan login" };
-        }
-        return res.status === 200 && !lower.includes("something went wrong");
-      }
-    },
-    {
-      name: "Facebook",
-      category: "Social",
-      handleGroup: "general",
-      buildUrl: (e) => `https://www.facebook.com/${e}`,
-      type: "custom",
-      check: (res, content, finalUrl, handle) => {
-        const lower = content.toLowerCase();
-        if (content.includes("This page isn't available") || lower.includes("halaman ini tidak tersedia")) return false;
-        if (finalUrl.toLowerCase().includes("login") || res.status === 403 || res.status === 429) {
-          return { exists: false, blocked: true, note: "Dibatasi login wall Facebook" };
-        }
-        return res.status === 200 && lower.includes(handle.toLowerCase());
-      }
-    },
-    {
-      name: "YouTube",
-      category: "Media",
-      handleGroup: "general",
-      buildUrl: (e) => `https://www.youtube.com/@${e}`,
-      type: "custom",
-      check: (res, content) => res.status === 200 && !content.includes("404 Not Found") && !content.includes("This page isn't available")
-    },
-    {
-      name: "Telegram",
-      category: "Social",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://t.me/${e}`,
-      type: "custom",
-      check: (res, content) =>
-        res.status === 200 &&
-        !content.includes('<meta property="og:title" content="Telegram: Contact">') &&
-        (content.includes("tgme_page_title") || content.includes("tgme_page_extra"))
-    },
-    {
-      name: "Reddit",
-      category: "Community",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://www.reddit.com/user/${e}/about.json`,
-      buildDisplayUrl: (e) => `https://www.reddit.com/user/${e}`,
-      type: "json"
-    },
-    {
-      name: "Pinterest",
-      category: "Media",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://www.pinterest.com/${e}/`,
-      type: "custom",
-      check: (res, content) => res.status === 200 && !content.toLowerCase().includes("user not found") && !content.toLowerCase().includes("page not found")
-    },
-    { name: "Spotify", category: "Media", handleGroup: "general", buildUrl: (e) => `https://open.spotify.com/user/${e}`, type: "status" },
-    { name: "SoundCloud", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://soundcloud.com/${e}`, type: "status" },
-    { name: "Quora", category: "Community", handleGroup: "noDot", buildUrl: (e) => `https://www.quora.com/profile/${e}`, type: "status" },
-    {
-      name: "LinkedIn",
-      category: "Social",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://www.linkedin.com/in/${e}/`,
-      type: "custom",
-      check: (res, _c, finalUrl) => {
-        if (res.status === 999 || res.status === 403 || finalUrl.includes("authwall") || finalUrl.includes("login")) {
-          return { exists: false, blocked: true, note: "Authwall LinkedIn — cek via Google Dork" };
-        }
-        return res.status === 200;
-      }
-    },
-    {
-      name: "Twitch",
-      category: "Media",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://www.twitch.tv/${e}`,
-      type: "custom",
-      check: (res, content, _f, handle) => res.status === 200 && content.toLowerCase().includes(`"${handle.toLowerCase()}"`)
-    },
-    { name: "Wikipedia", category: "Community", handleGroup: "general", buildUrl: (e) => `https://en.wikipedia.org/wiki/User:${e}`, type: "status" },
-    { name: "Snapchat", category: "Social", handleGroup: "general", buildUrl: (e) => `https://www.snapchat.com/add/${e}`, type: "status" },
-    { name: "Behance", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://www.behance.net/${e}`, type: "status" },
-    { name: "Dribbble", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://dribbble.com/${e}`, type: "status" },
-    {
-      name: "Linktree",
-      category: "Social",
-      handleGroup: "general",
-      buildUrl: (e) => `https://linktr.ee/${e}`,
-      type: "custom",
-      check: (res, content) => res.status === 200 && !content.toLowerCase().includes("the page you’re looking for doesn’t exist")
-    },
-    { name: "Roblox", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://www.roblox.com/user.aspx?username=${e}`, type: "status" },
-    { name: "Wattpad", category: "Community", handleGroup: "noDot", buildUrl: (e) => `https://www.wattpad.com/user/${e}`, type: "status" },
-    { name: "Medium", category: "Community", handleGroup: "general", buildUrl: (e) => `https://medium.com/@${e}`, type: "custom", check: (res, c) => res.status === 200 && !c.includes("404") },
-    { name: "Dev.to", category: "Developer", handleGroup: "noDot", buildUrl: (e) => `https://dev.to/${e}`, type: "status" },
-    { name: "HackerNews", category: "Developer", handleGroup: "noDot", buildUrl: (e) => `https://news.ycombinator.com/user?id=${e}`, type: "text", errorText: "No such user" },
-    {
-      name: "WordPress",
-      category: "Community",
-      handleGroup: "subdomain",
-      buildUrl: (e) => `https://${e}.wordpress.com/`,
-      type: "custom",
-      check: (res, c) => res.status === 200 && !c.toLowerCase().includes("doesn’t exist") && !c.toLowerCase().includes("doesn't exist")
-    },
-    { name: "Blogger", category: "Community", handleGroup: "subdomain", buildUrl: (e) => `https://${e}.blogspot.com/`, type: "status" },
-    { name: "Tumblr", category: "Social", handleGroup: "subdomain", buildUrl: (e) => `https://${e}.tumblr.com/`, type: "status" },
-    { name: "Tokopedia", category: "Commerce", handleGroup: "noDot", buildUrl: (e) => `https://www.tokopedia.com/${e}`, type: "status" },
-    { name: "Bukalapak", category: "Commerce", handleGroup: "noDot", buildUrl: (e) => `https://www.bukalapak.com/u/${e}`, type: "status" },
-    {
-      name: "Kaskus",
-      category: "Community",
-      handleGroup: "noDot",
-      buildUrl: (e) => `https://www.kaskus.co.id/profile/${e}`,
-      type: "custom",
-      check: (res, c) => res.status === 200 && !c.toLowerCase().includes("halaman tidak ditemukan") && !c.toLowerCase().includes("not found")
-    },
-    { name: "GitLab", category: "Developer", handleGroup: "noDot", buildUrl: (e) => `https://gitlab.com/${e}`, type: "status" },
-    { name: "Steam", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://steamcommunity.com/id/${e}`, type: "custom", check: (res, c) => res.status === 200 && !c.includes("The specified profile could not be found") },
-    { name: "MyAnimeList", category: "Community", handleGroup: "noDot", buildUrl: (e) => `https://myanimelist.net/profile/${e}`, type: "status" },
-    { name: "Last.fm", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://www.last.fm/user/${e}`, type: "status" },
-    { name: "DeviantArt", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://www.deviantart.com/${e}`, type: "status" },
-    { name: "Vimeo", category: "Media", handleGroup: "noDot", buildUrl: (e) => `https://vimeo.com/${e}`, type: "status" },
-    { name: "Patreon", category: "Commerce", handleGroup: "noDot", buildUrl: (e) => `https://www.patreon.com/${e}`, type: "status" },
-    { name: "Fiverr", category: "Commerce", handleGroup: "noDot", buildUrl: (e) => `https://www.fiverr.com/${e}`, type: "status" },
-    { name: "Flickr", category: "Media", handleGroup: "general", buildUrl: (e) => `https://www.flickr.com/people/${e}/`, type: "status" }
-  ];
+  const categoryFilter =
+    Array.isArray(options?.categories) && options.categories.length > 0
+      ? new Set(options.categories)
+      : null;
 
-  const probeSingle = async (site: SiteDef, handle: string): Promise<UsernameScanResult> => {
+  const includeSocialBatch = !categoryFilter || categoryFilter.has("Social");
+  const includeDevBatch = !categoryFilter || categoryFilter.has("Developer");
+
+  const filteredCatalog = categoryFilter
+    ? USERNAME_CATALOG.filter((site) => categoryFilter.has(site.category))
+    : USERNAME_CATALOG;
+
+  const probeSingle = async (site: CalibratedSiteDef, handle: string): Promise<UsernameScanResult> => {
     const start = Date.now();
     const encoded = encodeURIComponent(handle);
-    const targetUrl = site.buildUrl(encoded);
-    const displayUrl = site.buildDisplayUrl ? site.buildDisplayUrl(encoded) : targetUrl;
+    const targetUrl = site.buildUrl(encoded, handle);
+    const displayUrl = site.buildDisplayUrl ? site.buildDisplayUrl(encoded, handle) : targetUrl;
+
+    await pacer.pace(targetUrl, site.priority === "core" ? 260 : 180, 240);
 
     try {
+      const timeoutMs = site.priority === "core" ? 7500 : 5800;
+      const headers = site.acceptJson
+        ? buildBrowserJsonHeaders(targetUrl, {
+            cookie: cookieJar.getHeader(targetUrl)
+          })
+        : buildBrowserHtmlHeaders(targetUrl, {
+            cookie: cookieJar.getHeader(targetUrl)
+          });
+
       const response = await nativeRequest({
         url: targetUrl,
         method: "GET",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
-        }
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+        headers
       });
+      cookieJar.capture(targetUrl, getHeader(response.headers, "set-cookie"));
 
       const latencyMs = Date.now() - start;
-      const content = asText(response.data);
+      const text = asText(response.data);
+      const json = asJson<any>(response.data);
       const finalUrl = response.url || targetUrl;
 
-      let exists = false;
-      let blocked = false;
-      let note: string | undefined;
-
-      if (site.type === "status") {
-        exists = response.status === 200;
-        if (
-          exists &&
-          finalUrl !== targetUrl &&
-          !finalUrl.toLowerCase().includes(handle.toLowerCase()) &&
-          !finalUrl.toLowerCase().includes(encoded.toLowerCase())
-        ) {
-          exists = false;
-        }
-      } else if (site.type === "json") {
-        const json = asJson<any>(response.data);
-        exists = response.status === 200 && Boolean(json) && !json.error;
-      } else if (site.type === "text") {
-        exists = response.status === 200 && !content.includes(site.errorText || "");
-      } else if (site.type === "custom" && site.check) {
-        const checkOut = site.check(response, content, finalUrl, handle);
-        if (typeof checkOut === "boolean") {
-          exists = checkOut;
-        } else {
-          exists = checkOut.exists;
-          blocked = Boolean(checkOut.blocked);
-          note = checkOut.note;
-        }
-      }
-
-      let title: string | undefined;
-      let bio: string | undefined;
-      let avatar: string | undefined;
-
-      if (exists) {
-        if (site.name === "Reddit") {
-          const rd = asJson<any>(response.data)?.data;
-          if (rd) {
-            title = rd.subreddit?.title || rd.name;
-            bio = rd.subreddit?.public_description || (typeof rd.total_karma === "number" ? `Karma: ${rd.total_karma}` : undefined);
-            avatar = sanitizeHttpUrl(rd.icon_img?.split("?")[0]);
-          }
-        } else if (typeof response.data === "string") {
-          title = extractTitle(content);
-          bio = extractMeta(content, "og:description") || extractMeta(content, "description");
-          avatar = sanitizeHttpUrl(extractMeta(content, "og:image"));
-        }
-      }
-
-      return {
-        name: site.name,
-        url: displayUrl,
-        exists,
-        matchedHandle: handle,
-        blocked,
-        note,
-        category: site.category,
+      return evaluateCalibratedSite(site, {
         status: response.status,
-        latencyMs,
-        title,
-        bio,
-        avatar
-      };
+        finalUrl,
+        rawData: response.data,
+        text,
+        json,
+        handle,
+        targetUrl,
+        displayUrl,
+        latencyMs
+      });
     } catch {
       return {
         name: site.name,
@@ -671,46 +660,72 @@ export async function nativeScanUsername(rawUsername: string): Promise<UsernameS
         exists: false,
         matchedHandle: handle,
         category: site.category,
-        latencyMs: Date.now() - start
+        latencyMs: Date.now() - start,
+        confidence: 0,
+        proofLevel: "NOT_FOUND"
       };
     }
   };
 
-  const scanSiteVariants = async (site: SiteDef): Promise<UsernameScanResult> => {
+  const scanSiteVariants = async (site: CalibratedSiteDef): Promise<UsernameScanResult> => {
     const list =
       site.handleGroup === "subdomain"
         ? plan.subdomainHandles
         : site.handleGroup === "noDot"
         ? plan.noDotHandles
+        : site.handleGroup === "alnum"
+        ? plan.alnumHandles
         : plan.generalHandles;
-    const candidates = list.slice(0, plan.hasSpaces ? 3 : 1);
+    const maxVariants = mode === "deep" ? (site.priority === "core" ? 4 : 2) : plan.hasSpaces ? 3 : 1;
+    const candidates = list.slice(0, maxVariants);
     let best: UsernameScanResult | null = null;
+
     for (const h of candidates) {
       const res = await probeSingle(site, h);
       if (res.exists) return res;
       if (!best || (res.blocked && !best.blocked)) best = res;
+      if (res.blocked && !plan.hasSpaces) break;
     }
-    return best || { name: site.name, url: site.buildUrl(encodeURIComponent(plan.generalHandles[0])), exists: false, category: site.category };
+
+    const fallback = plan.generalHandles[0] || plan.fullName;
+    return (
+      best || {
+        name: site.name,
+        url: site.buildDisplayUrl
+          ? site.buildDisplayUrl(encodeURIComponent(fallback), fallback)
+          : site.buildUrl(encodeURIComponent(fallback), fallback),
+        exists: false,
+        category: site.category,
+        confidence: 0,
+        proofLevel: "NOT_FOUND"
+      }
+    );
   };
 
   const scanIgVariants = async (): Promise<UsernameScanResult> => {
-    const candidates = plan.generalHandles.slice(0, plan.hasSpaces ? 3 : 1);
+    const limit = mode === "deep" ? 4 : plan.hasSpaces ? 3 : 1;
+    const candidates = plan.generalHandles.slice(0, limit);
     let best: UsernameScanResult | null = null;
     for (const h of candidates) {
-      const res = await nativeProbeInstagram(h);
+      const res = await nativeProbeInstagram(h, cookieJar, pacer);
       if (res.exists) return res;
       if (!best || (res.blocked && !best.blocked)) best = res;
+      if (res.blocked && !plan.hasSpaces) break;
     }
     return best!;
   };
 
-  const [igRes, ghRes, ...others] = await Promise.all([
-    scanIgVariants(),
-    nativeProbeGitHub(plan),
-    ...sites.map(scanSiteVariants)
+  const [igRes, ghRes, catalogResults] = await Promise.all([
+    includeSocialBatch ? scanIgVariants() : Promise.resolve(null),
+    includeDevBatch ? nativeProbeGitHub(plan, mode, pacer) : Promise.resolve(null),
+    runWithConcurrency(filteredCatalog, 10, scanSiteVariants)
   ]);
 
-  return [igRes, ghRes, ...others];
+  const combined: UsernameScanResult[] = [];
+  if (igRes) combined.push(igRes);
+  if (ghRes) combined.push(ghRes);
+  combined.push(...catalogResults);
+  return combined;
 }
 
 // ==================== 2. IP INTELLIGENCE ====================
@@ -939,7 +954,10 @@ export async function nativeGetDomainIntel(rawDomain: string): Promise<DomainInt
       }
       subdomains = Array.from(subSet).sort();
 
-      const latest = entries.find((e) => e?.not_after) || entries[0];
+      const sortedCerts = [...entries]
+        .filter((e) => e?.not_after)
+        .sort((a, b) => new Date(b.not_after).getTime() - new Date(a.not_after).getTime());
+      const latest = sortedCerts[0] || entries[0];
       if (latest) {
         const validToDate = latest.not_after ? new Date(latest.not_after) : null;
         const daysRemaining =
@@ -1140,109 +1158,123 @@ export async function nativeGetEmailIntel(rawEmail: string): Promise<EmailIntelR
 export async function nativeGetSocialIntel(raw: string): Promise<SocialIntelResult> {
   const username = raw.trim().replace(/^@+/, "");
   const encoded = encodeURIComponent(username);
+  const pacer = new HostPacer();
+  const ghHeaders = buildPlatformApiHeaders("github", "android");
+  const redditHeaders = buildPlatformApiHeaders("reddit", "android");
 
-  const [ghUserRes, ghReposRes, redditAboutRes, redditCommentsRes, hnRes, tgRes] = await Promise.allSettled([
-    nativeRequest({
-      url: `https://api.github.com/users/${encoded}`,
-      method: "GET",
-      headers: { "User-Agent": "JST-OSINT-APK", Accept: "application/vnd.github+json" }
-    }),
-    nativeRequest({
-      url: `https://api.github.com/users/${encoded}/repos?sort=updated&per_page=5`,
-      method: "GET",
-      headers: { "User-Agent": "JST-OSINT-APK", Accept: "application/vnd.github+json" }
-    }),
-    nativeRequest({ url: `https://www.reddit.com/user/${encoded}/about.json`, method: "GET", headers: { "User-Agent": "JST-OSINT/1.0" } }),
-    nativeRequest({ url: `https://www.reddit.com/user/${encoded}/comments.json?limit=5`, method: "GET", headers: { "User-Agent": "JST-OSINT/1.0" } }),
+  const pacedNative = async (options: HttpOptions, minGapMs = 140, jitterMs = 160) => {
+    await pacer.pace(options.url, minGapMs, jitterMs);
+    return nativeRequest(options);
+  };
+
+  const [
+    ghUserRes,
+    ghReposRes,
+    ghEventsRes,
+    ghOrgsRes,
+    ghKeysRes,
+    ghGpgRes,
+    ghHtmlRes,
+    ghAtomRes,
+    ghRawKeysRes,
+    ghRawGpgRes,
+    redditAboutRes,
+    redditCommentsRes,
+    redditSubmittedRes,
+    hnRes,
+    tgRes,
+    keybaseRes,
+    gitlabRes,
+    devtoUserRes,
+    devtoArticlesRes,
+    linktreeRes,
+    mastodonRes,
+    wbIgRes,
+    wbXRes,
+    wbGhRes
+  ] = await Promise.allSettled([
+    pacedNative({ url: `https://api.github.com/users/${encoded}`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://api.github.com/users/${encoded}/repos?sort=updated&per_page=8`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://api.github.com/users/${encoded}/events/public?per_page=40`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://api.github.com/users/${encoded}/orgs`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://api.github.com/users/${encoded}/keys`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://api.github.com/users/${encoded}/gpg_keys`, method: "GET", headers: ghHeaders }, 90, 110),
+    pacedNative({ url: `https://github.com/${encoded}`, method: "GET", headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}`) }, 120, 140),
+    pacedNative({ url: `https://github.com/${encoded}.atom`, method: "GET", headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.atom`) }, 120, 140),
+    pacedNative({ url: `https://github.com/${encoded}.keys`, method: "GET", headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.keys`) }, 120, 140),
+    pacedNative({ url: `https://github.com/${encoded}.gpg`, method: "GET", headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.gpg`) }, 120, 140),
+    pacedNative({ url: `https://www.reddit.com/user/${encoded}/about.json`, method: "GET", headers: redditHeaders }, 260, 220),
+    pacedNative({ url: `https://www.reddit.com/user/${encoded}/comments.json?limit=25`, method: "GET", headers: redditHeaders }, 260, 220),
+    pacedNative({ url: `https://www.reddit.com/user/${encoded}/submitted.json?limit=15`, method: "GET", headers: redditHeaders }, 260, 220),
     nativeRequest({ url: `https://hacker-news.firebaseio.com/v0/user/${encoded}.json`, method: "GET" }),
-    nativeRequest({ url: `https://t.me/${encoded}`, method: "GET", headers: { "User-Agent": BROWSER_UA } })
+    nativeRequest({ url: `https://t.me/${encoded}`, method: "GET", headers: buildBrowserHtmlHeaders(`https://t.me/${encoded}`) }),
+    nativeRequest({ url: `https://keybase.io/_/api/1.0/user/lookup.json?username=${encoded}`, method: "GET", headers: buildBrowserJsonHeaders(`https://keybase.io/_/api/1.0/user/lookup.json?username=${encoded}`) }),
+    nativeRequest({ url: `https://gitlab.com/api/v4/users?username=${encoded}`, method: "GET", headers: buildBrowserJsonHeaders(`https://gitlab.com/api/v4/users?username=${encoded}`) }),
+    pacedNative({ url: `https://dev.to/api/users/by_username?url=${encoded}`, method: "GET", headers: buildBrowserJsonHeaders(`https://dev.to/api/users/by_username?url=${encoded}`) }, 150, 140),
+    pacedNative({ url: `https://dev.to/api/articles?username=${encoded}&per_page=5`, method: "GET", headers: buildBrowserJsonHeaders(`https://dev.to/api/articles?username=${encoded}&per_page=5`) }, 150, 140),
+    nativeRequest({ url: `https://linktr.ee/${encoded}`, method: "GET", headers: buildBrowserHtmlHeaders(`https://linktr.ee/${encoded}`) }),
+    nativeRequest({ url: `https://mastodon.social/api/v1/accounts/lookup?acct=${encoded}`, method: "GET", headers: buildBrowserJsonHeaders(`https://mastodon.social/api/v1/accounts/lookup?acct=${encoded}`) }),
+    pacedNative({
+      url: `https://web.archive.org/cdx/search/cdx?url=instagram.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      method: "GET"
+    }, 260, 220),
+    pacedNative({
+      url: `https://web.archive.org/cdx/search/cdx?url=x.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      method: "GET"
+    }, 260, 220),
+    pacedNative({
+      url: `https://web.archive.org/cdx/search/cdx?url=github.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      method: "GET"
+    }, 260, 220)
   ]);
 
-  let github: SocialIntelResult["github"] = null;
-  const ghU = ghUserRes.status === "fulfilled" && ghUserRes.value.status === 200 ? asJson<any>(ghUserRes.value.data) : null;
-  if (ghU?.login) {
-    const reposJson = ghReposRes.status === "fulfilled" && ghReposRes.value.status === 200 ? asJson<any[]>(ghReposRes.value.data) : [];
-    const repos = Array.isArray(reposJson)
-      ? reposJson.map((r) => ({
-          name: r.name,
-          url: sanitizeHttpUrl(r.html_url),
-          description: r.description,
-          stars: r.stargazers_count,
-          language: r.language,
-          updatedAt: r.updated_at
-        }))
-      : [];
-    github = {
-      login: ghU.login,
-      name: ghU.name,
-      bio: ghU.bio,
-      location: ghU.location,
-      company: ghU.company,
-      blog: sanitizeHttpUrl(ghU.blog),
-      followers: ghU.followers,
-      following: ghU.following,
-      publicRepos: ghU.public_repos,
-      createdAt: ghU.created_at,
-      avatar: sanitizeHttpUrl(ghU.avatar_url),
-      url: sanitizeHttpUrl(ghU.html_url),
-      repos
-    };
-  }
+  const ghStatus = ghUserRes.status === "fulfilled" ? ghUserRes.value.status : undefined;
+  const rdStatus = redditAboutRes.status === "fulfilled" ? redditAboutRes.value.status : undefined;
 
-  let reddit: SocialIntelResult["reddit"] = null;
-  const rd = redditAboutRes.status === "fulfilled" && redditAboutRes.value.status === 200 ? asJson<any>(redditAboutRes.value.data)?.data : null;
-  if (rd?.name) {
-    const cList =
-      redditCommentsRes.status === "fulfilled" && redditCommentsRes.value.status === 200
-        ? asJson<any>(redditCommentsRes.value.data)?.data?.children
-        : [];
-    const recentComments = Array.isArray(cList)
-      ? cList.map((c: any) => ({
-          subreddit: c.data?.subreddit,
-          body: String(c.data?.body || "").slice(0, 220),
-          score: c.data?.score ?? 0,
-          permalink: sanitizeHttpUrl(`https://www.reddit.com${c.data?.permalink || ""}`)
-        }))
-      : [];
-    reddit = {
-      name: rd.name,
-      totalKarma: rd.total_karma ?? 0,
-      createdUtc: rd.created_utc,
-      avatar: sanitizeHttpUrl(rd.icon_img?.split("?")[0]),
-      url: `https://www.reddit.com/user/${encoded}`,
-      recentComments
-    };
-  }
-
-  let hackerNews: SocialIntelResult["hackerNews"] = null;
-  const hn = hnRes.status === "fulfilled" && hnRes.value.status === 200 ? asJson<any>(hnRes.value.data) : null;
-  if (hn?.id) {
-    hackerNews = {
-      id: hn.id,
-      karma: hn.karma ?? 0,
-      created: hn.created,
-      about: hn.about ? String(hn.about).replace(/<[^>]+>/g, " ").slice(0, 260) : null,
-      url: `https://news.ycombinator.com/user?id=${encoded}`
-    };
-  }
-
-  let telegram: SocialIntelResult["telegram"] = null;
-  if (tgRes.status === "fulfilled" && tgRes.value.status === 200) {
-    const html = asText(tgRes.value.data);
-    if (!html.includes('<meta property="og:title" content="Telegram: Contact">')) {
-      const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/i);
-      const descMatch = html.match(/<meta property="og:description" content="([^"]+)"/i);
-      if (titleMatch?.[1]) {
-        telegram = {
-          title: decodeHtmlEntities(titleMatch[1]),
-          description: descMatch?.[1] ? decodeHtmlEntities(descMatch[1]) : "",
-          url: `https://t.me/${encoded}`
-        };
+  return buildDeepSocialIntel({
+    username,
+    ghUser: ghStatus === 200 ? asJson((ghUserRes as PromiseFulfilledResult<HttpResponse>).value.data) : null,
+    ghUserStatus: ghStatus,
+    ghRepos: ghReposRes.status === "fulfilled" && ghReposRes.value.status === 200 ? asJson(ghReposRes.value.data) : null,
+    ghEvents: ghEventsRes.status === "fulfilled" && ghEventsRes.value.status === 200 ? asJson(ghEventsRes.value.data) : null,
+    ghOrgs: ghOrgsRes.status === "fulfilled" && ghOrgsRes.value.status === 200 ? asJson(ghOrgsRes.value.data) : null,
+    ghSshKeys: ghKeysRes.status === "fulfilled" && ghKeysRes.value.status === 200 ? asJson(ghKeysRes.value.data) : null,
+    ghGpgKeys: ghGpgRes.status === "fulfilled" && ghGpgRes.value.status === 200 ? asJson(ghGpgRes.value.data) : null,
+    ghHtml: ghHtmlRes.status === "fulfilled" ? asText(ghHtmlRes.value.data) : null,
+    ghHtmlStatus: ghHtmlRes.status === "fulfilled" ? ghHtmlRes.value.status : undefined,
+    ghAtomXml: ghAtomRes.status === "fulfilled" && ghAtomRes.value.status === 200 ? asText(ghAtomRes.value.data) : null,
+    ghRawKeys: ghRawKeysRes.status === "fulfilled" && ghRawKeysRes.value.status === 200 ? asText(ghRawKeysRes.value.data) : null,
+    ghRawGpg: ghRawGpgRes.status === "fulfilled" && ghRawGpgRes.value.status === 200 ? asText(ghRawGpgRes.value.data) : null,
+    redditAbout: rdStatus === 200 ? asJson((redditAboutRes as PromiseFulfilledResult<HttpResponse>).value.data) : null,
+    redditStatus: rdStatus,
+    redditComments: redditCommentsRes.status === "fulfilled" && redditCommentsRes.value.status === 200 ? asJson(redditCommentsRes.value.data) : null,
+    redditSubmitted: redditSubmittedRes.status === "fulfilled" && redditSubmittedRes.value.status === 200 ? asJson(redditSubmittedRes.value.data) : null,
+    hnUser: hnRes.status === "fulfilled" && hnRes.value.status === 200 ? asJson(hnRes.value.data) : null,
+    telegramHtml: tgRes.status === "fulfilled" && tgRes.value.status === 200 ? asText(tgRes.value.data) : null,
+    keybaseJson: keybaseRes.status === "fulfilled" && keybaseRes.value.status === 200 ? asJson(keybaseRes.value.data) : null,
+    gitlabJson: gitlabRes.status === "fulfilled" && gitlabRes.value.status === 200 ? asJson(gitlabRes.value.data) : null,
+    devtoUser: devtoUserRes.status === "fulfilled" && devtoUserRes.value.status === 200 ? asJson(devtoUserRes.value.data) : null,
+    devtoArticles: devtoArticlesRes.status === "fulfilled" && devtoArticlesRes.value.status === 200 ? asJson(devtoArticlesRes.value.data) : null,
+    linktreeHtml: linktreeRes.status === "fulfilled" && linktreeRes.value.status === 200 ? asText(linktreeRes.value.data) : null,
+    mastodonJson: mastodonRes.status === "fulfilled" && mastodonRes.value.status === 200 ? asJson(mastodonRes.value.data) : null,
+    waybackResponses: [
+      {
+        platform: "Instagram",
+        targetUrl: `https://instagram.com/${encoded}`,
+        data: wbIgRes.status === "fulfilled" && wbIgRes.value.status === 200 ? asJson(wbIgRes.value.data) : null
+      },
+      {
+        platform: "X / Twitter",
+        targetUrl: `https://x.com/${encoded}`,
+        data: wbXRes.status === "fulfilled" && wbXRes.value.status === 200 ? asJson(wbXRes.value.data) : null
+      },
+      {
+        platform: "GitHub",
+        targetUrl: `https://github.com/${encoded}`,
+        data: wbGhRes.status === "fulfilled" && wbGhRes.value.status === 200 ? asJson(wbGhRes.value.data) : null
       }
-    }
-  }
-
-  return { username, github, reddit, hackerNews, telegram };
+    ]
+  });
 }
 
 // ==================== 6. DOMAIN RECON (DORKER) ====================
@@ -1516,7 +1548,11 @@ export async function nativeInspectUrl(rawInput: string): Promise<UrlInspectResu
         headers: { Accept: "application/json" }
       });
       const list = asJson<any[]>(crt.data);
-      const latest = Array.isArray(list) ? list[0] : null;
+      const latest = Array.isArray(list)
+        ? [...list]
+            .filter((e) => e?.not_after)
+            .sort((a, b) => new Date(b.not_after).getTime() - new Date(a.not_after).getTime())[0] || list[0]
+        : null;
       if (latest) {
         const validToDate = latest.not_after ? new Date(latest.not_after) : null;
         const daysRemaining =
@@ -1932,7 +1968,7 @@ function stripHtmlPlain(rawHtml: unknown): string {
 }
 
 function extractCodes(subject: string, text: string): string[] {
-  const matches = `${subject}\n${text}`.match(/\b\d{4,8}\b/g) || [];
+  const matches: string[] = `${subject}\n${text}`.match(/\b\d{4,8}\b/g) || [];
   const filtered = matches.filter((m) => !(m.length === 4 && (m.startsWith("19") || m.startsWith("20"))));
   return Array.from(new Set(filtered)).slice(0, 6);
 }

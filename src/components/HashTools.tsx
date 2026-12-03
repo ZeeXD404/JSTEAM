@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { downloadExportFile } from "../services/osintService";
+import { copyToClipboard } from "../utils/clipboard";
 
 interface HashMatch {
   algorithm: string;
@@ -229,19 +230,21 @@ export default function HashTools() {
     });
   };
 
-  const copyValue = (key: string, value: string) => {
-    navigator.clipboard.writeText(value);
-    setCopied(key);
-    setTimeout(() => setCopied(null), 1500);
+  const copyValue = async (key: string, value: string) => {
+    const ok = await copyToClipboard(value);
+    if (ok) {
+      setCopied(key);
+      setTimeout(() => setCopied(null), 1500);
+    }
   };
 
   return (
-    <div className="space-y-8 sm:space-y-12">
+    <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           Hash &amp; Token Lab
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           Cryptographic Signature Identifier, JWT Inspector &amp; Digest Generator
         </p>
       </div>
@@ -251,8 +254,8 @@ export default function HashTools() {
         <button
           type="button"
           onClick={() => setMode("identify")}
-          className={`py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors ${
-            mode === "identify" ? "bg-cyber-red text-black font-bold" : "text-gray-400 hover:text-white"
+          className={`min-h-[42px] py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            mode === "identify" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
           <SearchCode className="size-4" /> IDENTIFIKASI &amp; JWT
@@ -260,8 +263,8 @@ export default function HashTools() {
         <button
           type="button"
           onClick={() => setMode("generate")}
-          className={`py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors ${
-            mode === "generate" ? "bg-cyber-red text-black font-bold" : "text-gray-400 hover:text-white"
+          className={`min-h-[42px] py-2.5 uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            mode === "generate" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
           <KeyRound className="size-4" /> GENERATOR HASH
@@ -270,24 +273,24 @@ export default function HashTools() {
 
       {mode === "identify" ? (
         <div className="max-w-4xl mx-auto space-y-6">
-          <div className="tactical-card p-6 space-y-4">
-            <label className="text-[10px] font-mono text-gray-400 uppercase tracking-widest flex items-center justify-between">
+          <div className="tactical-card p-5 sm:p-6 space-y-4">
+            <label className="text-[11px] font-mono text-gray-300 uppercase tracking-widest flex items-center justify-between tabular-nums">
               <span>TEMPEL HASH, BCRYPT, ARGON2, ATAU TOKEN JWT</span>
-              <span>{hashInput.trim().length} KARAKTER</span>
+              <span className="text-gray-400">{hashInput.trim().length} KARAKTER</span>
             </label>
             <textarea
               rows={3}
               value={hashInput}
               onChange={(e) => setHashInput(e.target.value)}
               placeholder="Contoh: 5d41402abc4b2a76b9719d911017c592 atau eyJhbGciOiJIUzI1NiIs..."
-              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white focus:outline-none focus:border-cyber-red transition-colors"
+              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red transition-colors"
             />
           </div>
 
           {hashInput.trim() && (
             <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-              <div className="tactical-card p-6 space-y-4">
-                <h3 className="text-xs font-mono font-bold text-cyber-red uppercase tracking-widest flex items-center gap-2">
+              <div className="tactical-card p-5 sm:p-6 space-y-4">
+                <h3 className="text-xs font-mono font-bold text-cyber-red uppercase tracking-widest flex items-center gap-2 tabular-nums">
                   <Hash className="size-4" /> KANDIDAT_ALGORITMA ({analysis.matches.length})
                 </h3>
                 {analysis.matches.length > 0 ? (
@@ -299,14 +302,14 @@ export default function HashTools() {
                       >
                         <div>
                           <div className="text-sm font-bold text-white">{m.algorithm}</div>
-                          <div className="text-[11px] text-gray-400 mt-1">{m.details}</div>
+                          <div className="text-xs text-gray-400 mt-1">{m.details}</div>
                         </div>
-                        <div className="flex items-center gap-2 text-[10px]">
-                          <span className="px-2 py-1 border border-cyber-border bg-black text-gray-300">
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <span className="px-2.5 py-1 border border-cyber-border bg-black text-gray-200">
                             {m.bits}
                           </span>
                           <span
-                            className={`px-2 py-1 border ${
+                            className={`px-2.5 py-1 border ${
                               m.confidence === "TINGGI"
                                 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
                                 : "border-yellow-500/40 bg-yellow-500/10 text-yellow-400"
@@ -326,14 +329,14 @@ export default function HashTools() {
               </div>
 
               {analysis.jwt && (
-                <div className="tactical-card p-6 space-y-4 border-cyber-red/40">
+                <div className="tactical-card p-5 sm:p-6 space-y-4 border-cyber-red/40">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-xs font-mono font-bold text-white uppercase tracking-widest flex items-center gap-2">
                       <ShieldCheck className="size-4 text-cyber-red" /> DEKODE_PAYLOAD_JWT
                     </h3>
                     {analysis.jwt.isExpired !== null && (
                       <span
-                        className={`px-2.5 py-1 text-[10px] font-mono uppercase border flex items-center gap-1.5 ${
+                        className={`px-3 py-1 text-[11px] font-mono uppercase border flex items-center gap-1.5 ${
                           analysis.jwt.isExpired
                             ? "border-red-500/40 bg-red-500/10 text-red-400"
                             : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
@@ -346,31 +349,31 @@ export default function HashTools() {
                   </div>
 
                   {(analysis.jwt.iatDate || analysis.jwt.expDate) && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-[11px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs tabular-nums">
                       {analysis.jwt.iatDate && (
                         <div className="p-3 bg-black/30 border border-cyber-border/50">
-                          <span className="text-gray-500 block text-[9px]">DITERBITKAN (IAT)</span>
-                          <span className="text-white">{analysis.jwt.iatDate}</span>
+                          <span className="text-gray-400 block text-[11px] uppercase">DITERBITKAN (IAT)</span>
+                          <span className="text-white mt-0.5 block">{analysis.jwt.iatDate}</span>
                         </div>
                       )}
                       {analysis.jwt.expDate && (
                         <div className="p-3 bg-black/30 border border-cyber-border/50">
-                          <span className="text-gray-500 block text-[9px]">KADALUWARSA (EXP)</span>
-                          <span className="text-white">{analysis.jwt.expDate}</span>
+                          <span className="text-gray-400 block text-[11px] uppercase">KADALUWARSA (EXP)</span>
+                          <span className="text-white mt-0.5 block">{analysis.jwt.expDate}</span>
                         </div>
                       )}
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono text-[11px]">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono text-xs">
                     <div className="bg-black/50 border border-cyber-border p-4">
-                      <div className="text-[9px] text-cyber-red uppercase mb-2">HEADER</div>
+                      <div className="text-[11px] text-cyber-red uppercase mb-2 font-semibold">HEADER</div>
                       <pre className="text-gray-200 overflow-x-auto whitespace-pre-wrap break-all">
                         {JSON.stringify(analysis.jwt.header, null, 2)}
                       </pre>
                     </div>
                     <div className="bg-black/50 border border-cyber-border p-4">
-                      <div className="text-[9px] text-cyber-red uppercase mb-2">PAYLOAD</div>
+                      <div className="text-[11px] text-cyber-red uppercase mb-2 font-semibold">PAYLOAD</div>
                       <pre className="text-gray-200 overflow-x-auto whitespace-pre-wrap break-all">
                         {JSON.stringify(analysis.jwt.payload, null, 2)}
                       </pre>
@@ -383,8 +386,8 @@ export default function HashTools() {
         </div>
       ) : (
         <div className="max-w-4xl mx-auto space-y-6">
-          <div className="tactical-card p-6 space-y-4">
-            <label className="text-[10px] font-mono text-gray-400 uppercase tracking-widest block">
+          <div className="tactical-card p-5 sm:p-6 space-y-4">
+            <label className="text-[11px] font-mono text-gray-300 uppercase tracking-widest block">
               INPUT TEKS UNTUK MENGHASILKAN DIGEST KRIPTOGRAFI SECARA REAL-TIME
             </label>
             <textarea
@@ -392,12 +395,12 @@ export default function HashTools() {
               value={plainInput}
               onChange={(e) => handleGenerate(e.target.value)}
               placeholder="Ketik teks, password uji coba, atau string di sini..."
-              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white focus:outline-none focus:border-cyber-red transition-colors"
+              className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red transition-colors"
             />
           </div>
 
           {digests && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="tactical-card p-6 space-y-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="tactical-card p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-cyber-border pb-3">
                 <h3 className="text-xs font-mono font-bold text-cyber-red uppercase tracking-widest">
                   OUTPUT_DIGEST_&_ENCODING
@@ -407,7 +410,7 @@ export default function HashTools() {
                   onClick={() =>
                     downloadExportFile("hash_digests.json", JSON.stringify(digests, null, 2), "application/json")
                   }
-                  className="px-3 py-1.5 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[10px] uppercase tracking-widest flex items-center gap-1.5 transition-colors"
+                  className="min-h-[38px] px-4 py-2 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[11px] uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Download className="size-3.5" /> EXPORT_JSON
                 </button>
@@ -425,16 +428,16 @@ export default function HashTools() {
                 ].map((item) => (
                   <div
                     key={item.label}
-                    className="p-3 bg-black/40 border border-cyber-border/60 flex items-center justify-between gap-3"
+                    className="p-3.5 bg-black/40 border border-cyber-border/60 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-[9px] text-gray-500 uppercase">{item.label}</div>
+                      <div className="text-[11px] text-gray-400 uppercase">{item.label}</div>
                       <div className="text-white break-all mt-0.5 select-all">{item.val}</div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => copyValue(item.label, item.val)}
-                      className="p-2 text-gray-400 hover:text-cyber-red shrink-0 transition-colors"
+                      onClick={() => void copyValue(item.label, item.val)}
+                      className="p-2.5 border border-cyber-border text-gray-300 hover:text-cyber-red hover:border-cyber-red shrink-0 transition-colors cursor-pointer"
                       title="Salin"
                     >
                       {copied === item.label ? <Check className="size-4 text-emerald-400" /> : <Copy className="size-4" />}

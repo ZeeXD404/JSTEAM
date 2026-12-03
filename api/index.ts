@@ -14,6 +14,13 @@ import {
   resolvePublicDomain,
   sanitizeHttpUrl
 } from "./osint.js";
+import { buildDeepSocialIntel } from "../src/shared/socialAnalyzer";
+import {
+  HostPacer,
+  buildBrowserHtmlHeaders,
+  buildBrowserJsonHeaders,
+  buildPlatformApiHeaders
+} from "../src/shared/httpStealth";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -108,13 +115,25 @@ async function checkDnsBlacklists(ip: string) {
 
 // Username Search
 app.post("/api/osint/username", async (req, res) => {
-  const { username } = req.body ?? {};
+  const { username, mode, categories } = req.body ?? {};
   if (!username || typeof username !== "string" || !username.trim()) {
     return res.status(400).json({ error: "Username is required" });
   }
 
-  const results = await scanUsernameSites(username);
-  res.json(results);
+  const safeMode = mode === "deep" ? "deep" : "standard";
+  const safeCategories = Array.isArray(categories)
+    ? categories.filter((c): c is string => typeof c === "string" && c.trim().length > 0).slice(0, 12)
+    : undefined;
+
+  try {
+    const results = await scanUsernameSites(username, {
+      mode: safeMode,
+      categories: safeCategories && safeCategories.length > 0 ? safeCategories : undefined
+    });
+    res.json(results);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "USERNAME_SCAN_FAILED" });
+  }
 });
 
 // Advanced IP Intelligence
@@ -576,7 +595,7 @@ app.get("/api/osint/email/:email", async (req, res) => {
   });
 });
 
-// Live Social Intelligence (GitHub, Reddit, HackerNews, Telegram/YouTube metadata)
+// Live Deep Social Intelligence (GitHub, Reddit, Keybase, GitLab, Dev.to, Linktree, Mastodon, HackerNews, Telegram, Wayback)
 app.post("/api/osint/social", async (req, res) => {
   const raw = req.body?.username;
   if (!raw || typeof raw !== "string" || !raw.trim()) {
@@ -584,115 +603,198 @@ app.post("/api/osint/social", async (req, res) => {
   }
   const username = raw.trim().replace(/^@+/, "");
   const encoded = encodeURIComponent(username);
+  const pacer = new HostPacer();
+  const ghHeaders = buildPlatformApiHeaders("github", "web");
+  const redditHeaders = buildPlatformApiHeaders("reddit", "web");
 
-  const [ghUserRes, ghReposRes, redditAboutRes, redditCommentsRes, hnRes, tgRes] = await Promise.allSettled([
-    axios.get(`https://api.github.com/users/${encoded}`, {
-      timeout: 5000,
-      headers: { "User-Agent": "JST-OSINT", Accept: "application/vnd.github+json" }
+  const pacedGet = async (
+    url: string,
+    opts: {
+      timeout: number;
+      headers?: Record<string, string>;
+      validateStatus?: (status: number) => boolean;
+      minGapMs?: number;
+      jitterMs?: number;
+    }
+  ) => {
+    await pacer.pace(url, opts.minGapMs ?? 150, opts.jitterMs ?? 180);
+    return axios.get(url, {
+      timeout: opts.timeout,
+      validateStatus: opts.validateStatus,
+      headers: opts.headers
+    });
+  };
+
+  const [
+    ghUserRes,
+    ghReposRes,
+    ghEventsRes,
+    ghOrgsRes,
+    ghKeysRes,
+    ghGpgRes,
+    ghHtmlRes,
+    ghAtomRes,
+    ghRawKeysRes,
+    ghRawGpgRes,
+    redditAboutRes,
+    redditCommentsRes,
+    redditSubmittedRes,
+    hnRes,
+    tgRes,
+    keybaseRes,
+    gitlabRes,
+    devtoUserRes,
+    devtoArticlesRes,
+    linktreeRes,
+    mastodonRes,
+    wbIgRes,
+    wbXRes,
+    wbGhRes
+  ] = await Promise.allSettled([
+    pacedGet(`https://api.github.com/users/${encoded}`, { timeout: 5500, validateStatus: () => true, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://api.github.com/users/${encoded}/repos?sort=updated&per_page=8`, { timeout: 5500, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://api.github.com/users/${encoded}/events/public?per_page=40`, { timeout: 6000, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://api.github.com/users/${encoded}/orgs`, { timeout: 5000, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://api.github.com/users/${encoded}/keys`, { timeout: 5000, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://api.github.com/users/${encoded}/gpg_keys`, { timeout: 5000, headers: ghHeaders, minGapMs: 90, jitterMs: 110 }),
+    pacedGet(`https://github.com/${encoded}`, { timeout: 6000, validateStatus: () => true, headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}`), minGapMs: 120, jitterMs: 140 }),
+    pacedGet(`https://github.com/${encoded}.atom`, { timeout: 6000, headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.atom`), minGapMs: 120, jitterMs: 140 }),
+    pacedGet(`https://github.com/${encoded}.keys`, { timeout: 5000, headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.keys`), minGapMs: 120, jitterMs: 140 }),
+    pacedGet(`https://github.com/${encoded}.gpg`, { timeout: 5000, headers: buildBrowserHtmlHeaders(`https://github.com/${encoded}.gpg`), minGapMs: 120, jitterMs: 140 }),
+    pacedGet(`https://www.reddit.com/user/${encoded}/about.json`, {
+      timeout: 5500,
+      validateStatus: () => true,
+      headers: redditHeaders,
+      minGapMs: 260,
+      jitterMs: 220
     }),
-    axios.get(`https://api.github.com/users/${encoded}/repos?sort=updated&per_page=5`, {
-      timeout: 5000,
-      headers: { "User-Agent": "JST-OSINT", Accept: "application/vnd.github+json" }
+    pacedGet(`https://www.reddit.com/user/${encoded}/comments.json?limit=25`, {
+      timeout: 5500,
+      headers: redditHeaders,
+      minGapMs: 260,
+      jitterMs: 220
     }),
-    axios.get(`https://www.reddit.com/user/${encoded}/about.json`, {
-      timeout: 5000,
-      headers: { "User-Agent": "JST-OSINT/1.0" }
-    }),
-    axios.get(`https://www.reddit.com/user/${encoded}/comments.json?limit=5`, {
-      timeout: 5000,
-      headers: { "User-Agent": "JST-OSINT/1.0" }
+    pacedGet(`https://www.reddit.com/user/${encoded}/submitted.json?limit=15`, {
+      timeout: 5500,
+      headers: redditHeaders,
+      minGapMs: 260,
+      jitterMs: 220
     }),
     axios.get(`https://hacker-news.firebaseio.com/v0/user/${encoded}.json`, { timeout: 5000 }),
     axios.get(`https://t.me/${encoded}`, {
       timeout: 5000,
-      headers: { "User-Agent": "Mozilla/5.0" }
-    })
+      headers: buildBrowserHtmlHeaders(`https://t.me/${encoded}`)
+    }),
+    axios.get(`https://keybase.io/_/api/1.0/user/lookup.json?username=${encoded}`, {
+      timeout: 5500,
+      headers: buildBrowserJsonHeaders(`https://keybase.io/_/api/1.0/user/lookup.json?username=${encoded}`)
+    }),
+    axios.get(`https://gitlab.com/api/v4/users?username=${encoded}`, {
+      timeout: 5500,
+      headers: buildBrowserJsonHeaders(`https://gitlab.com/api/v4/users?username=${encoded}`)
+    }),
+    pacedGet(`https://dev.to/api/users/by_username?url=${encoded}`, {
+      timeout: 5500,
+      headers: buildBrowserJsonHeaders(`https://dev.to/api/users/by_username?url=${encoded}`),
+      minGapMs: 150,
+      jitterMs: 140
+    }),
+    pacedGet(`https://dev.to/api/articles?username=${encoded}&per_page=5`, {
+      timeout: 5500,
+      headers: buildBrowserJsonHeaders(`https://dev.to/api/articles?username=${encoded}&per_page=5`),
+      minGapMs: 150,
+      jitterMs: 140
+    }),
+    axios.get(`https://linktr.ee/${encoded}`, {
+      timeout: 5500,
+      validateStatus: () => true,
+      headers: buildBrowserHtmlHeaders(`https://linktr.ee/${encoded}`)
+    }),
+    axios.get(`https://mastodon.social/api/v1/accounts/lookup?acct=${encoded}`, {
+      timeout: 5500,
+      headers: buildBrowserJsonHeaders(`https://mastodon.social/api/v1/accounts/lookup?acct=${encoded}`)
+    }),
+    pacedGet(
+      `https://web.archive.org/cdx/search/cdx?url=instagram.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      { timeout: 5000, minGapMs: 260, jitterMs: 220 }
+    ),
+    pacedGet(
+      `https://web.archive.org/cdx/search/cdx?url=x.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      { timeout: 5000, minGapMs: 260, jitterMs: 220 }
+    ),
+    pacedGet(
+      `https://web.archive.org/cdx/search/cdx?url=github.com/${encoded}&output=json&fl=timestamp,original,statuscode&filter=statuscode:200&limit=10`,
+      { timeout: 5000, minGapMs: 260, jitterMs: 220 }
+    )
   ]);
 
-  let github: any = null;
-  if (ghUserRes.status === "fulfilled" && ghUserRes.value.data?.login) {
-    const u = ghUserRes.value.data;
-    const repos =
-      ghReposRes.status === "fulfilled" && Array.isArray(ghReposRes.value.data)
-        ? ghReposRes.value.data.map((r: any) => ({
-            name: r.name,
-            url: sanitizeHttpUrl(r.html_url),
-            description: r.description,
-            stars: r.stargazers_count,
-            language: r.language,
-            updatedAt: r.updated_at
-          }))
-        : [];
-    github = {
-      login: u.login,
-      name: u.name,
-      bio: u.bio,
-      location: u.location,
-      company: u.company,
-      blog: sanitizeHttpUrl(u.blog),
-      followers: u.followers,
-      following: u.following,
-      publicRepos: u.public_repos,
-      createdAt: u.created_at,
-      avatar: sanitizeHttpUrl(u.avatar_url),
-      url: sanitizeHttpUrl(u.html_url),
-      repos
-    };
-  }
+  const ghStatus = ghUserRes.status === "fulfilled" ? ghUserRes.value.status : undefined;
+  const rdStatus = redditAboutRes.status === "fulfilled" ? redditAboutRes.value.status : undefined;
 
-  let reddit: any = null;
-  if (redditAboutRes.status === "fulfilled" && redditAboutRes.value.data?.data?.name) {
-    const rd = redditAboutRes.value.data.data;
-    const comments =
-      redditCommentsRes.status === "fulfilled" && Array.isArray(redditCommentsRes.value.data?.data?.children)
-        ? redditCommentsRes.value.data.data.children.map((c: any) => ({
-            subreddit: c.data?.subreddit,
-            body: String(c.data?.body || "").slice(0, 220),
-            score: c.data?.score ?? 0,
-            permalink: sanitizeHttpUrl(`https://www.reddit.com${c.data?.permalink || ""}`)
-          }))
-        : [];
-    reddit = {
-      name: rd.name,
-      totalKarma: rd.total_karma ?? 0,
-      createdUtc: rd.created_utc,
-      avatar: sanitizeHttpUrl(rd.icon_img?.split("?")[0]),
-      url: `https://www.reddit.com/user/${encoded}`,
-      recentComments: comments
-    };
-  }
+  const result = buildDeepSocialIntel({
+    username,
+    ghUser: ghStatus === 200 ? (ghUserRes as PromiseFulfilledResult<any>).value.data : null,
+    ghUserStatus: ghStatus,
+    ghRepos: ghReposRes.status === "fulfilled" ? ghReposRes.value.data : null,
+    ghEvents: ghEventsRes.status === "fulfilled" ? ghEventsRes.value.data : null,
+    ghOrgs: ghOrgsRes.status === "fulfilled" ? ghOrgsRes.value.data : null,
+    ghSshKeys: ghKeysRes.status === "fulfilled" ? ghKeysRes.value.data : null,
+    ghGpgKeys: ghGpgRes.status === "fulfilled" ? ghGpgRes.value.data : null,
+    ghHtml:
+      ghHtmlRes.status === "fulfilled" && typeof ghHtmlRes.value.data === "string"
+        ? ghHtmlRes.value.data
+        : null,
+    ghHtmlStatus: ghHtmlRes.status === "fulfilled" ? ghHtmlRes.value.status : undefined,
+    ghAtomXml:
+      ghAtomRes.status === "fulfilled" && typeof ghAtomRes.value.data === "string"
+        ? ghAtomRes.value.data
+        : null,
+    ghRawKeys:
+      ghRawKeysRes.status === "fulfilled" && typeof ghRawKeysRes.value.data === "string"
+        ? ghRawKeysRes.value.data
+        : null,
+    ghRawGpg:
+      ghRawGpgRes.status === "fulfilled" && typeof ghRawGpgRes.value.data === "string"
+        ? ghRawGpgRes.value.data
+        : null,
+    redditAbout: rdStatus === 200 ? (redditAboutRes as PromiseFulfilledResult<any>).value.data : null,
+    redditStatus: rdStatus,
+    redditComments: redditCommentsRes.status === "fulfilled" ? redditCommentsRes.value.data : null,
+    redditSubmitted: redditSubmittedRes.status === "fulfilled" ? redditSubmittedRes.value.data : null,
+    hnUser: hnRes.status === "fulfilled" ? hnRes.value.data : null,
+    telegramHtml:
+      tgRes.status === "fulfilled" && typeof tgRes.value.data === "string" ? tgRes.value.data : null,
+    keybaseJson: keybaseRes.status === "fulfilled" ? keybaseRes.value.data : null,
+    gitlabJson: gitlabRes.status === "fulfilled" ? gitlabRes.value.data : null,
+    devtoUser: devtoUserRes.status === "fulfilled" ? devtoUserRes.value.data : null,
+    devtoArticles: devtoArticlesRes.status === "fulfilled" ? devtoArticlesRes.value.data : null,
+    linktreeHtml:
+      linktreeRes.status === "fulfilled" &&
+      linktreeRes.value.status === 200 &&
+      typeof linktreeRes.value.data === "string"
+        ? linktreeRes.value.data
+        : null,
+    mastodonJson: mastodonRes.status === "fulfilled" ? mastodonRes.value.data : null,
+    waybackResponses: [
+      {
+        platform: "Instagram",
+        targetUrl: `https://instagram.com/${encoded}`,
+        data: wbIgRes.status === "fulfilled" ? wbIgRes.value.data : null
+      },
+      {
+        platform: "X / Twitter",
+        targetUrl: `https://x.com/${encoded}`,
+        data: wbXRes.status === "fulfilled" ? wbXRes.value.data : null
+      },
+      {
+        platform: "GitHub",
+        targetUrl: `https://github.com/${encoded}`,
+        data: wbGhRes.status === "fulfilled" ? wbGhRes.value.data : null
+      }
+    ]
+  });
 
-  let hackerNews: any = null;
-  if (hnRes.status === "fulfilled" && hnRes.value.data?.id) {
-    const hn = hnRes.value.data;
-    hackerNews = {
-      id: hn.id,
-      karma: hn.karma ?? 0,
-      created: hn.created,
-      about: hn.about ? String(hn.about).replace(/<[^>]+>/g, " ").slice(0, 260) : null,
-      url: `https://news.ycombinator.com/user?id=${encoded}`
-    };
-  }
-
-  let telegram: any = null;
-  if (
-    tgRes.status === "fulfilled" &&
-    typeof tgRes.value.data === "string" &&
-    !tgRes.value.data.includes('<meta property="og:title" content="Telegram: Contact">')
-  ) {
-    const html = tgRes.value.data;
-    const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/i);
-    const descMatch = html.match(/<meta property="og:description" content="([^"]+)"/i);
-    if (titleMatch?.[1]) {
-      telegram = {
-        title: titleMatch[1],
-        description: descMatch?.[1] || "",
-        url: `https://t.me/${encoded}`
-      };
-    }
-  }
-
-  res.json({ username, github, reddit, hackerNews, telegram });
+  res.json(result);
 });
 
 // Live Domain Path Recon for Google Dorker
@@ -1491,7 +1593,7 @@ function stripHtmlToPlainText(rawHtml: unknown): string {
 
 function extractOtpCandidates(subject: string, text: string): string[] {
   const combined = `${subject}\n${text}`;
-  const matches = combined.match(/\b\d{4,8}\b/g) || [];
+  const matches: string[] = combined.match(/\b\d{4,8}\b/g) || [];
   const filtered = matches.filter((m) => !(m.length === 4 && (m.startsWith("19") || m.startsWith("20"))));
   return Array.from(new Set(filtered)).slice(0, 6);
 }

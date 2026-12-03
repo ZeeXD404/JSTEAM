@@ -3,16 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Search, 
-  MapPin, 
-  Globe, 
-  Image as ImageIcon, 
-  Info, 
-  Shield, 
-  Menu, 
+import {
+  Search,
+  MapPin,
+  Globe,
+  Image as ImageIcon,
+  Info,
+  Menu,
   X,
   Cpu,
   Fingerprint,
@@ -47,22 +46,38 @@ import Developer from './components/Developer';
 import SockPuppetLab from './components/SockPuppetLab';
 import { cn } from './lib/utils';
 
-type Tab = 'username' | 'email' | 'phone' | 'url' | 'crypto' | 'leak' | 'ip' | 'network' | 'metadata' | 'hash' | 'dorker' | 'vehicle' | 'nik' | 'sockpuppet' | 'social' | 'about' | 'developer';
+type Tab =
+  | 'username'
+  | 'social'
+  | 'email'
+  | 'phone'
+  | 'url'
+  | 'crypto'
+  | 'leak'
+  | 'ip'
+  | 'network'
+  | 'metadata'
+  | 'hash'
+  | 'dorker'
+  | 'vehicle'
+  | 'nik'
+  | 'sockpuppet'
+  | 'about'
+  | 'developer';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('username');
   const [mountedTabs, setMountedTabs] = useState<Tab[]>(['username']);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [booting, setBooting] = useState(true);
-  const trackId = useMemo(() => Math.random().toString(36).substring(7).toUpperCase(), []);
 
   useEffect(() => {
     setMountedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
   }, [activeTab]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setBooting(false), 2000);
-    
+    const timer = setTimeout(() => setBooting(false), 1600);
+
     const handleBeforeUnload = () => {
       localStorage.clear();
       sessionStorage.clear();
@@ -86,13 +101,13 @@ export default function App() {
           <Cpu className="size-16 animate-pulse" />
         </motion.div>
         <div className="font-mono text-cyber-red text-sm flex flex-col items-center">
-          <p className="animate-pulse tracking-[0.4em]">INISIASI_PROTOKOL_GARUDA...</p>
+          <p className="animate-pulse tracking-[0.35em]">INISIASI_PROTOKOL_GARUDA...</p>
           <div className="w-64 h-[2px] bg-cyber-border mt-6 overflow-hidden">
-            <motion.div 
+            <motion.div
               className="h-full bg-cyber-red"
               initial={{ width: 0 }}
               animate={{ width: '100%' }}
-              transition={{ duration: 1.8, ease: "easeInOut" }}
+              transition={{ duration: 1.5, ease: 'easeInOut' }}
             />
           </div>
         </div>
@@ -117,66 +132,67 @@ export default function App() {
     { id: 'nik', label: 'Analisis NIK', icon: Fingerprint },
     { id: 'sockpuppet', label: 'Sock Puppet', icon: VenetianMask },
     { id: 'about', label: 'Tentang JSTeam', icon: Info },
-    { id: 'developer', label: 'Tentang Pengembang', icon: UserCheck },
+    { id: 'developer', label: 'Tentang Pengembang', icon: UserCheck }
   ] as const;
 
   return (
     <div className="min-h-screen bg-cyber-bg flex flex-col selection:bg-cyber-red selection:text-white">
       {/* Header */}
       <header className="border-b border-cyber-border bg-black/95 backdrop-blur-xl sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3 sm:gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
             <div className="relative group">
               <div className="absolute -inset-2 bg-cyber-red/20 rounded-full blur-xl group-hover:bg-cyber-red/40 transition-all duration-700" />
-              <div className="size-12 bg-black border border-cyber-red/30 rounded-full overflow-hidden flex items-center justify-center relative">
-                <img 
-                  src="https://i.pinimg.com/736x/3e/e8/65/3ee8658d8afa81d9048a46e2771fb9fc.jpg" 
-                  alt="Garuda" 
+              <div className="size-11 sm:size-12 bg-black border border-cyber-red/30 rounded-full overflow-hidden flex items-center justify-center relative">
+                <img
+                  src="https://i.pinimg.com/736x/3e/e8/65/3ee8658d8afa81d9048a46e2771fb9fc.jpg"
+                  alt="Garuda"
+                  referrerPolicy="no-referrer"
                   className="size-14 object-cover scale-150 hover:scale-[1.7] transition-transform duration-500"
                   onError={(e) => {
-                    (e.target as HTMLImageElement).src = 'https://api.dicebear.com/7.x/identicon/svg?seed=Garuda&backgroundColor=000000&fontColor=ef4444';
+                    (e.target as HTMLImageElement).src =
+                      'https://api.dicebear.com/7.x/identicon/svg?seed=Garuda&backgroundColor=000000&fontColor=ef4444';
                   }}
                 />
               </div>
             </div>
-            <h1 className="text-xl sm:text-2xl font-sans font-bold uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+            <h1 className="text-xl sm:text-2xl font-sans font-bold uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
               JS<span className="text-cyber-red">TEAM</span>
             </h1>
           </div>
 
           {/* Desktop Nav */}
-          <nav className="hidden lg:flex items-center gap-1 bg-black/50 border border-cyber-border p-1 relative overflow-x-auto no-scrollbar max-w-[60%] xl:max-w-none">
+          <nav className="hidden lg:flex items-center gap-1 bg-black/60 border border-cyber-border p-1 relative overflow-x-auto no-scrollbar min-w-0 flex-1">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id as Tab)}
                 className={cn(
-                  "px-3 xl:px-6 py-2 text-[9px] xl:text-[10px] font-mono tracking-[0.1em] xl:tracking-[0.15em] uppercase transition-all flex items-center gap-2 xl:gap-3 relative z-10 shrink-0",
-                  activeTab === tab.id 
-                    ? "text-black font-bold" 
-                    : "text-gray-500 hover:text-white"
+                  'min-h-[40px] px-3 py-2 text-[11px] font-mono tracking-wider uppercase transition-colors flex items-center gap-2 relative z-10 shrink-0 cursor-pointer',
+                  activeTab === tab.id ? 'text-black font-bold' : 'text-gray-400 hover:text-white'
                 )}
               >
                 {activeTab === tab.id && (
-                  <motion.div 
+                  <motion.div
                     layoutId="activeTab"
                     className="absolute inset-0 bg-cyber-red"
-                    transition={{ type: "spring", bounce: 0, duration: 0.4 }}
+                    transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
                   />
                 )}
-                <tab.icon className={cn("size-3 relative z-10", activeTab === tab.id ? "text-black" : "text-cyber-red/50")} />
+                <tab.icon
+                  className={cn('size-3.5 relative z-10', activeTab === tab.id ? 'text-black' : 'text-cyber-red/70')}
+                />
                 <span className="relative z-10 whitespace-nowrap">{tab.label}</span>
               </button>
             ))}
           </nav>
 
-          <div className="flex items-center gap-6">
-            <div className="hidden xl:flex flex-col items-end font-mono text-[8px] text-gray-700 leading-none gap-1.5">
-              <span className="flex items-center gap-1.5"><span className="w-1 h-1 bg-cyber-red rounded-full" /> SISTEM: AKTIF</span>
-              <span>NODE: JAKARTA_SEC_TEAM</span>
-            </div>
-            <button 
-              className="lg:hidden text-cyber-red p-2 border border-cyber-border hover:bg-cyber-red/10"
+          <div className="flex items-center lg:hidden shrink-0">
+            <button
+              type="button"
+              aria-label={isMenuOpen ? 'Tutup Menu' : 'Buka Menu'}
+              className="text-cyber-red min-h-[44px] min-w-[44px] flex items-center justify-center border border-cyber-border hover:bg-cyber-red/10 cursor-pointer"
               onClick={() => setIsMenuOpen(!isMenuOpen)}
             >
               {isMenuOpen ? <X className="size-6" /> : <Menu className="size-6" />}
@@ -185,7 +201,6 @@ export default function App() {
         </div>
       </header>
 
-
       {/* Mobile Menu */}
       <AnimatePresence>
         {isMenuOpen && (
@@ -193,35 +208,33 @@ export default function App() {
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            className="lg:hidden fixed inset-0 top-20 bg-black z-30 p-6 space-y-4 flex flex-col overflow-y-auto"
+            className="lg:hidden fixed inset-0 top-20 bg-black/95 backdrop-blur-lg z-30 p-5 space-y-2.5 flex flex-col overflow-y-auto pb-10"
           >
             {tabs.map((tab) => (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => {
                   setActiveTab(tab.id as Tab);
                   setIsMenuOpen(false);
                 }}
                 className={cn(
-                  "w-full p-4 font-mono text-xs tracking-[0.15em] uppercase flex items-center gap-5 border transition-all shrink-0",
-                  activeTab === tab.id 
-                    ? "bg-cyber-red text-black border-cyber-red shadow-[0_0_20px_rgba(239,68,68,0.2)]" 
-                    : "border-cyber-border text-gray-500"
+                  'w-full min-h-[48px] px-4 py-3 font-mono text-xs tracking-[0.15em] uppercase flex items-center gap-4 border transition-colors shrink-0 cursor-pointer',
+                  activeTab === tab.id
+                    ? 'bg-cyber-red text-black border-cyber-red font-bold'
+                    : 'border-cyber-border text-gray-300 hover:border-cyber-red/50 hover:text-white bg-black/60'
                 )}
               >
-                <tab.icon className="size-6" />
-                {tab.label}
+                <tab.icon className="size-5 shrink-0" />
+                <span>{tab.label}</span>
               </button>
             ))}
-            <div className="mt-auto p-12 text-center opacity-10 blur-sm grayscale">
-                 <Shield className="size-32 mx-auto text-cyber-red" />
-            </div>
           </motion.nav>
         )}
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-16">
+      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-12">
         {mountedTabs.map((tabId) => (
           <div key={tabId} className={activeTab === tabId ? 'block' : 'hidden'}>
             {tabId === 'username' && <UsernameSearch />}
@@ -246,14 +259,13 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-cyber-border py-8 px-6 bg-black/40">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
-          <div className="flex items-center gap-6 font-mono text-[10px] text-gray-700">
-            <span className="flex items-center gap-2"><Fingerprint className="size-3 text-cyber-red" /> TRACK_ID: {trackId}</span>
-            <span className="hidden sm:inline border-l border-cyber-border pl-6">NODE_ADDR: 127.0.0.1</span>
-          </div>
-          <p className="font-mono text-[9px] text-gray-500 uppercase tracking-[0.5em] text-center">
-            GARUDA_OSINT_NETWORK_NODE
+      <footer className="border-t border-cyber-border py-6 px-6 bg-black/60">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-3">
+          <span className="font-mono text-xs text-gray-400 tracking-widest uppercase">
+            JAKARTA SEC TEAM
+          </span>
+          <p className="font-mono text-[11px] text-gray-500 uppercase tracking-[0.3em] text-center">
+            JST-OSINT V.1
           </p>
         </div>
       </footer>

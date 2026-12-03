@@ -45,17 +45,16 @@
 
 @layer components {
   .tactical-card {
-    @apply bg-cyber-card/80 backdrop-blur-md border border-cyber-border rounded-lg p-8 transition-all duration-500 relative overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.5)];
-    clip-path: polygon(0 0, 95% 0, 100% 5%, 100% 100%, 5% 100%, 0 95%);
+    @apply bg-cyber-card/85 backdrop-blur-md border border-cyber-border rounded-sm p-5 sm:p-6 transition-colors duration-300 relative overflow-hidden shadow-[0_16px_40px_rgba(0,0,0,0.45)];
   }
 
   .tactical-card::after {
     content: '';
-    @apply absolute inset-0 bg-gradient-to-br from-cyber-red/5 to-transparent pointer-events-none opacity-0 transition-opacity duration-500;
+    @apply absolute inset-0 bg-gradient-to-br from-cyber-red/5 to-transparent pointer-events-none opacity-0 transition-opacity duration-300;
   }
 
   .tactical-card:hover {
-    @apply border-cyber-red/40 -translate-y-1 transform;
+    @apply border-cyber-red/50;
   }
   
   .tactical-card:hover::after {
@@ -63,7 +62,7 @@
   }
 
   .tactical-input {
-    @apply bg-black/80 border border-cyber-border rounded-sm px-5 py-4 focus:border-cyber-red focus:outline-none focus:ring-1 focus:ring-cyber-red/50 text-white font-mono placeholder:text-neutral-600 w-full transition-all text-sm;
+    @apply bg-black/80 border border-cyber-border rounded-sm px-4 sm:px-5 py-3.5 sm:py-4 focus:border-cyber-red focus:outline-none focus:ring-1 focus:ring-cyber-red/50 text-white font-mono placeholder:text-neutral-500 w-full transition-colors text-sm;
   }
 
   .tactical-input::-webkit-outer-spin-button,
@@ -73,17 +72,16 @@
   }
 
   .tactical-btn {
-    @apply bg-cyber-red text-white px-10 py-4 font-bold uppercase tracking-widest hover:bg-white hover:text-black transition-all active:scale-[0.97] rounded-sm disabled:opacity-40 disabled:grayscale flex items-center justify-center gap-3 text-xs border border-cyber-red/50;
-    box-shadow: 4px 4px 0px rgba(239, 68, 68, 0.2);
+    @apply bg-cyber-red text-white min-h-[48px] px-6 sm:px-8 py-3.5 font-bold uppercase tracking-widest hover:bg-white hover:text-black transition-all active:scale-[0.98] rounded-sm disabled:opacity-40 disabled:grayscale flex items-center justify-center gap-2.5 text-xs border border-cyber-red/50 cursor-pointer;
+    box-shadow: 3px 3px 0px rgba(239, 68, 68, 0.25);
   }
 
-  .tactical-btn:hover {
+  .tactical-btn:hover:not(:disabled) {
     box-shadow: 0px 0px 0px transparent;
-    transform: translate(2px, 2px);
   }
 
   .status-tag {
-    @apply px-3 py-1 font-mono text-[9px] uppercase tracking-widest rounded-full border border-current;
+    @apply px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider rounded-sm border border-current;
   }
 
   .no-scrollbar::-webkit-scrollbar {

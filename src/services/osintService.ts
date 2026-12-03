@@ -1,6 +1,7 @@
 import axios from "axios";
 import { Capacitor } from "@capacitor/core";
 import {
+  UsernameScanOptions,
   UsernameScanResult,
   IPInfo,
   DNSRecord,
@@ -41,11 +42,22 @@ import {
 
 export const getApiBaseUrl = () => "";
 
-export const scanUsername = async (username: string): Promise<UsernameScanResult[]> => {
+export const scanUsername = async (
+  username: string,
+  options?: UsernameScanOptions
+): Promise<UsernameScanResult[]> => {
   if (Capacitor.isNativePlatform()) {
-    return nativeScanUsername(username);
+    return nativeScanUsername(username, options);
   }
-  const response = await axios.post(`${getApiBaseUrl()}/api/osint/username`, { username });
+  const response = await axios.post(
+    `${getApiBaseUrl()}/api/osint/username`,
+    {
+      username,
+      mode: options?.mode,
+      categories: options?.categories
+    },
+    { timeout: 45000 }
+  );
   return response.data;
 };
 
@@ -53,7 +65,7 @@ export const getIPInfo = async (ip: string): Promise<IPInfo> => {
   if (Capacitor.isNativePlatform()) {
     return nativeGetIPInfo(ip);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/ip/${encodeURIComponent(ip.trim())}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/ip/${encodeURIComponent(ip.trim())}`, { timeout: 18000 });
   return response.data;
 };
 
@@ -61,7 +73,7 @@ export const getDNSRecords = async (domain: string): Promise<DNSRecord[]> => {
   if (Capacitor.isNativePlatform()) {
     return nativeGetDNSRecords(domain);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/dns/${encodeURIComponent(domain.trim())}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/dns/${encodeURIComponent(domain.trim())}`, { timeout: 18000 });
   return response.data;
 };
 
@@ -69,7 +81,7 @@ export const getWhoisInfo = async (domain: string): Promise<WhoisResult> => {
   if (Capacitor.isNativePlatform()) {
     return nativeGetWhoisInfo(domain);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/whois/${encodeURIComponent(domain.trim())}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/whois/${encodeURIComponent(domain.trim())}`, { timeout: 18000 });
   return response.data;
 };
 
@@ -77,7 +89,9 @@ export const getDomainIntel = async (domain: string): Promise<DomainIntelResult>
   if (Capacitor.isNativePlatform()) {
     return nativeGetDomainIntel(domain);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/domain-intel/${encodeURIComponent(domain.trim())}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/domain-intel/${encodeURIComponent(domain.trim())}`, {
+    timeout: 25000
+  });
   return response.data;
 };
 
@@ -85,7 +99,9 @@ export const getEmailIntel = async (email: string): Promise<EmailIntelResult> =>
   if (Capacitor.isNativePlatform()) {
     return nativeGetEmailIntel(email);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/email/${encodeURIComponent(email.trim())}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/email/${encodeURIComponent(email.trim())}`, {
+    timeout: 22000
+  });
   return response.data;
 };
 
@@ -93,7 +109,7 @@ export const getSocialIntel = async (username: string): Promise<SocialIntelResul
   if (Capacitor.isNativePlatform()) {
     return nativeGetSocialIntel(username);
   }
-  const response = await axios.post(`${getApiBaseUrl()}/api/osint/social`, { username });
+  const response = await axios.post(`${getApiBaseUrl()}/api/osint/social`, { username }, { timeout: 25000 });
   return response.data;
 };
 
@@ -101,7 +117,7 @@ export const runDomainRecon = async (domain: string): Promise<DomainReconResult>
   if (Capacitor.isNativePlatform()) {
     return nativeRunDomainRecon(domain);
   }
-  const response = await axios.post(`${getApiBaseUrl()}/api/osint/recon`, { domain });
+  const response = await axios.post(`${getApiBaseUrl()}/api/osint/recon`, { domain }, { timeout: 18000 });
   return response.data;
 };
 
@@ -110,7 +126,8 @@ export const getNikRegion = async (prov: string, city: string, dist: string): Pr
     return nativeGetNikRegion(prov, city, dist);
   }
   const response = await axios.get(
-    `${getApiBaseUrl()}/api/osint/nik-region/${encodeURIComponent(prov)}/${encodeURIComponent(city)}/${encodeURIComponent(dist)}`
+    `${getApiBaseUrl()}/api/osint/nik-region/${encodeURIComponent(prov)}/${encodeURIComponent(city)}/${encodeURIComponent(dist)}`,
+    { timeout: 18000 }
   );
   return response.data;
 };
@@ -119,7 +136,7 @@ export const inspectUrl = async (url: string): Promise<UrlInspectResult> => {
   if (Capacitor.isNativePlatform()) {
     return nativeInspectUrl(url);
   }
-  const response = await axios.post(`${getApiBaseUrl()}/api/osint/url-inspect`, { url });
+  const response = await axios.post(`${getApiBaseUrl()}/api/osint/url-inspect`, { url }, { timeout: 22000 });
   return response.data;
 };
 
@@ -127,7 +144,7 @@ export const traceCryptoWallet = async (address: string, chain: string = "auto")
   if (Capacitor.isNativePlatform()) {
     return nativeTraceCryptoWallet(address, chain);
   }
-  const response = await axios.post(`${getApiBaseUrl()}/api/osint/crypto`, { address, chain });
+  const response = await axios.post(`${getApiBaseUrl()}/api/osint/crypto`, { address, chain }, { timeout: 18000 });
   return response.data;
 };
 
@@ -135,7 +152,9 @@ export const fetchPwnedRange = async (prefix5: string): Promise<PwnedRangeResult
   if (Capacitor.isNativePlatform()) {
     return nativeFetchPwnedRange(prefix5);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/pwned-range/${encodeURIComponent(prefix5)}`);
+  const response = await axios.get(`${getApiBaseUrl()}/api/osint/pwned-range/${encodeURIComponent(prefix5)}`, {
+    timeout: 18000
+  });
   return response.data;
 };
 
@@ -171,7 +190,7 @@ function stripHtmlClient(rawHtml: unknown): string {
 }
 
 function extractOtpClient(subject: string, text: string): string[] {
-  const matches = `${subject}\n${text}`.match(/\b\d{4,8}\b/g) || [];
+  const matches: string[] = `${subject}\n${text}`.match(/\b\d{4,8}\b/g) || [];
   const filtered = matches.filter((m) => !(m.length === 4 && (m.startsWith("19") || m.startsWith("20"))));
   return Array.from(new Set(filtered)).slice(0, 6);
 }

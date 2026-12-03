@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { downloadExportFile } from "../services/osintService";
+import { copyToClipboard } from "../utils/clipboard";
 
 interface CarrierMatch {
   operator: string;
@@ -306,10 +307,12 @@ export default function PhoneSearch() {
     setResult(parsed);
   };
 
-  const copyText = (key: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1500);
+  const copyText = async (key: string, text: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1500);
+    }
   };
 
   const handleExport = () => {
@@ -322,26 +325,26 @@ export default function PhoneSearch() {
   };
 
   return (
-    <div className="space-y-8 sm:space-y-12">
+    <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           Lacak Nomor HP
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
           Carrier HLR Prefix, Area Code &amp; Messaging Footprint Pivots
         </p>
       </div>
 
-      <form onSubmit={handleAnalyze} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0 group px-4 sm:px-0">
+      <form onSubmit={handleAnalyze} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0 group">
         <div className="relative flex-1">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="MASUKKAN NOMOR (0812..., +62812..., +65...)..."
-            className="tactical-input sm:border-r-0"
+            className="tactical-input sm:border-r-0 pr-10"
           />
-          <Phone className="absolute right-4 top-1/2 -translate-y-1/2 size-5 text-cyber-red/20 group-focus-within:text-cyber-red/50 transition-colors" />
+          <Phone className="absolute right-4 top-1/2 -translate-y-1/2 size-5 text-cyber-red/30 group-focus-within:text-cyber-red/70 transition-colors pointer-events-none" />
         </div>
         <button type="submit" disabled={!input.trim()} className="tactical-btn sm:w-48 whitespace-nowrap">
           <Search className="size-5" />
@@ -368,17 +371,17 @@ export default function PhoneSearch() {
             className="max-w-5xl mx-auto space-y-6"
           >
             {/* Header & Formats */}
-            <div className="tactical-card p-6 space-y-5">
+            <div className="tactical-card p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-cyber-border pb-4">
                 <div>
-                  <div className="text-[10px] font-mono text-gray-500 uppercase">Target_Formatted</div>
-                  <div className="text-xl sm:text-2xl font-mono font-bold text-white tracking-wider">
+                  <div className="text-[11px] font-mono text-gray-400 uppercase">Target_Formatted</div>
+                  <div className="text-xl sm:text-2xl font-mono font-bold text-white tracking-wider tabular-nums">
                     {result.formattedDisplay}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`px-2.5 py-1 text-[10px] font-mono uppercase border ${
+                    className={`px-3 py-1.5 text-[11px] font-mono uppercase border ${
                       result.isValidLength
                         ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
                         : "border-yellow-500/40 bg-yellow-500/10 text-yellow-400"
@@ -389,14 +392,14 @@ export default function PhoneSearch() {
                   <button
                     type="button"
                     onClick={handleExport}
-                    className="px-3 py-1.5 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[10px] uppercase tracking-widest flex items-center gap-1.5 transition-colors"
+                    className="min-h-[38px] px-4 py-2 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[11px] uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Download className="size-3.5" /> EXPORT_JSON
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs tabular-nums">
                 {[
                   { key: "e164", label: "FORMAT E.164", val: result.e164 },
                   { key: "local", label: "FORMAT LOKAL", val: result.localFormat },
@@ -404,16 +407,16 @@ export default function PhoneSearch() {
                 ].map((item) => (
                   <div
                     key={item.key}
-                    className="bg-black/40 border border-cyber-border/60 p-3 flex items-center justify-between gap-2"
+                    className="bg-black/40 border border-cyber-border/60 p-3.5 flex items-center justify-between gap-2"
                   >
-                    <div>
-                      <div className="text-[9px] text-gray-500 uppercase">{item.label}</div>
-                      <div className="text-white mt-0.5">{item.val}</div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-gray-400 uppercase">{item.label}</div>
+                      <div className="text-white mt-0.5 truncate">{item.val}</div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => copyText(item.key, item.val)}
-                      className="p-1.5 text-gray-400 hover:text-cyber-red transition-colors"
+                      onClick={() => void copyText(item.key, item.val)}
+                      className="p-2 border border-cyber-border text-gray-300 hover:text-cyber-red hover:border-cyber-red transition-colors shrink-0 cursor-pointer"
                       title="Salin"
                     >
                       {copiedKey === item.key ? <Check className="size-4 text-emerald-400" /> : <Copy className="size-4" />}
@@ -425,47 +428,47 @@ export default function PhoneSearch() {
 
             {/* Carrier & Direct Messaging */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="tactical-card p-6 space-y-4">
+              <div className="tactical-card p-5 sm:p-6 space-y-4">
                 <h3 className="text-xs font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest font-mono">
                   <Radio className="size-4" /> Identifikasi_Operator_&_Wilayah
                 </h3>
-                <div className="space-y-3 font-mono text-xs">
-                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between">
-                    <span className="text-gray-500">NEGARA</span>
-                    <span className="text-white uppercase">
+                <div className="space-y-3 font-mono text-xs tabular-nums">
+                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between gap-3">
+                    <span className="text-gray-400">NEGARA</span>
+                    <span className="text-white uppercase text-right">
                       {result.countryName} (+{result.countryCode || "?"})
                     </span>
                   </div>
-                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between">
-                    <span className="text-gray-500">TIPE SALURAN</span>
-                    <span className="text-white uppercase">{result.lineType}</span>
+                  <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between gap-3">
+                    <span className="text-gray-400">TIPE SALURAN</span>
+                    <span className="text-white uppercase text-right">{result.lineType}</span>
                   </div>
                   {result.carrier && (
                     <>
-                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between">
-                        <span className="text-gray-500">OPERATOR ASAL (HLR)</span>
-                        <span className="text-cyber-red font-bold uppercase">{result.carrier.operator}</span>
+                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between gap-3">
+                        <span className="text-gray-400">OPERATOR ASAL (HLR)</span>
+                        <span className="text-cyber-red font-bold uppercase text-right">{result.carrier.operator}</span>
                       </div>
-                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between">
-                        <span className="text-gray-500">KARTU / BRAND</span>
-                        <span className="text-white uppercase">{result.carrier.brand}</span>
+                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between gap-3">
+                        <span className="text-gray-400">KARTU / BRAND</span>
+                        <span className="text-white uppercase text-right">{result.carrier.brand}</span>
                       </div>
-                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between">
-                        <span className="text-gray-500">TEKNOLOGI JARINGAN</span>
-                        <span className="text-gray-300 uppercase">{result.carrier.networkType}</span>
+                      <div className="bg-black/30 p-3 border border-cyber-border/50 flex justify-between gap-3">
+                        <span className="text-gray-400">TEKNOLOGI JARINGAN</span>
+                        <span className="text-gray-200 uppercase text-right">{result.carrier.networkType}</span>
                       </div>
                     </>
                   )}
                   {result.areaInfo && (
                     <div className="bg-black/30 p-3 border border-cyber-border/50">
-                      <div className="text-[9px] text-gray-500 uppercase">ZONA KODE AREA PSTN</div>
+                      <div className="text-[11px] text-gray-400 uppercase">ZONA KODE AREA PSTN</div>
                       <div className="text-white mt-0.5">{result.areaInfo}</div>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="tactical-card p-6 space-y-4">
+              <div className="tactical-card p-5 sm:p-6 space-y-4">
                 <h3 className="text-xs font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest font-mono">
                   <Globe className="size-4" /> Verifikasi_Akun_&_Pivot_OSINT
                 </h3>
@@ -474,7 +477,7 @@ export default function PhoneSearch() {
                     href={`https://wa.me/${result.intlDigits}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-3 bg-emerald-500/10 border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 flex items-center justify-between transition-colors"
+                    className="min-h-[44px] p-3.5 bg-emerald-500/10 border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 flex items-center justify-between transition-colors"
                   >
                     <span className="flex items-center gap-2">
                       <MessageCircle className="size-4" /> CEK AKUN WHATSAPP (wa.me)
@@ -486,7 +489,7 @@ export default function PhoneSearch() {
                     href={`https://t.me/+${result.intlDigits}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-3 bg-sky-500/10 border border-sky-500/30 hover:border-sky-400 text-sky-300 flex items-center justify-between transition-colors"
+                    className="min-h-[44px] p-3.5 bg-sky-500/10 border border-sky-500/30 hover:border-sky-400 text-sky-300 flex items-center justify-between transition-colors"
                   >
                     <span className="flex items-center gap-2">
                       <Send className="size-4" /> CEK AKUN TELEGRAM (t.me/+)
@@ -498,7 +501,7 @@ export default function PhoneSearch() {
                     href={`https://www.truecaller.com/search/${result.isoCode}/${encodeURIComponent(result.localFormat)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-3 bg-blue-500/10 border border-blue-500/30 hover:border-blue-400 text-blue-300 flex items-center justify-between transition-colors"
+                    className="min-h-[44px] p-3.5 bg-blue-500/10 border border-blue-500/30 hover:border-blue-400 text-blue-300 flex items-center justify-between transition-colors"
                   >
                     <span className="flex items-center gap-2">
                       <Search className="size-4" /> CARI DI TRUECALLER WEB
@@ -510,7 +513,7 @@ export default function PhoneSearch() {
             </div>
 
             {/* Google Dorks */}
-            <div className="tactical-card p-6 space-y-4">
+            <div className="tactical-card p-5 sm:p-6 space-y-4">
               <h3 className="text-xs font-bold text-cyber-red uppercase tracking-widest font-mono">
                 Pencarian_Jejak_Publik (Google Dorks)
               </h3>
@@ -527,9 +530,9 @@ export default function PhoneSearch() {
                       <div className="text-white font-bold uppercase group-hover:text-cyber-red transition-colors">
                         {dork.label}
                       </div>
-                      <div className="text-[10px] text-gray-500 truncate mt-0.5">{dork.query}</div>
+                      <div className="text-[11px] text-gray-400 truncate mt-0.5">{dork.query}</div>
                     </div>
-                    <ExternalLink className="size-4 text-gray-500 group-hover:text-cyber-red shrink-0" />
+                    <ExternalLink className="size-4 text-gray-400 group-hover:text-cyber-red shrink-0" />
                   </a>
                 ))}
               </div>
@@ -539,8 +542,8 @@ export default function PhoneSearch() {
       </AnimatePresence>
 
       <div className="max-w-4xl mx-auto tactical-card p-4 bg-yellow-500/5 border-yellow-500/30 flex gap-4 items-start">
-        <Info className="size-5 text-yellow-500 shrink-0 mt-1" />
-        <p className="text-[10px] text-yellow-500/80 font-mono uppercase font-bold leading-relaxed">
+        <Info className="size-5 text-yellow-400 shrink-0 mt-0.5" />
+        <p className="text-[11px] text-yellow-300/90 font-mono uppercase font-semibold leading-relaxed">
           CATATAN: IDENTIFIKASI OPERATOR BERDASARKAN BLOK PREFIX HLR ASLI KOMINFO. NOMOR YANG TELAH MELAKUKAN PORTING
           ATAU PENYEDIA LAYANAN VIRTUAL TETAP MENUNJUKKAN OPERATOR PENERBIT AWAL PREFIX.
         </p>

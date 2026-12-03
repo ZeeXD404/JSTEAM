@@ -218,17 +218,17 @@ const NikSearch: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-12">
+    <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
-        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.3em] text-white">
+        <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
           NIK Analyzer
         </h2>
-        <p className="text-[10px] text-gray-500 mt-2 font-mono uppercase tracking-widest">
-          Kemendagri Wilayah & Demographic Extraction Engine
+        <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
+          Kemendagri Wilayah &amp; Demographic Extraction Engine
         </p>
       </div>
 
-      <form onSubmit={handleSearch} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0 group px-4 sm:px-0">
+      <form onSubmit={handleSearch} className="max-w-3xl mx-auto flex flex-col sm:flex-row gap-0 group">
         <div className="relative flex-1">
           <input
             type="text"
@@ -236,9 +236,9 @@ const NikSearch: React.FC = () => {
             value={nik}
             onChange={(e) => setNik(e.target.value.replace(/\D/g, ""))}
             placeholder="MASUKKAN 16 DIGIT NIK..."
-            className="tactical-input sm:border-r-0"
+            className="tactical-input sm:border-r-0 pr-10"
           />
-          <Fingerprint className="absolute right-4 top-1/2 -translate-y-1/2 size-5 text-cyber-red/20 group-focus-within:text-cyber-red/50 transition-colors" />
+          <Fingerprint className="absolute right-4 top-1/2 -translate-y-1/2 size-5 text-cyber-red/30 group-focus-within:text-cyber-red/70 transition-colors pointer-events-none" />
         </div>
         <button type="submit" disabled={loading || nik.length !== 16} className="tactical-btn sm:w-48 whitespace-nowrap">
           {loading ? <Loader2 className="animate-spin size-5" /> : <Search className="size-5" />}
@@ -264,23 +264,23 @@ const NikSearch: React.FC = () => {
             className="max-w-4xl mx-auto space-y-6"
           >
             {/* Top summary & export bar */}
-            <div className="tactical-card p-4 flex flex-wrap items-center justify-between gap-4 border-cyber-red/30">
-              <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+            <div className="tactical-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 border-cyber-red/30">
+              <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs tabular-nums">
                 <span className="text-gray-400">STRUKTUR:</span>
-                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-white">
+                <span className="px-2.5 py-1 bg-black/50 border border-cyber-border text-white">
                   {result.provCode}.{result.cityCode}.{result.distCode}
                 </span>
-                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-cyber-red">
+                <span className="px-2.5 py-1 bg-black/50 border border-cyber-border text-cyber-red">
                   {nik.substring(6, 12)}
                 </span>
-                <span className="px-2 py-1 bg-black/50 border border-cyber-border text-gray-300">
+                <span className="px-2.5 py-1 bg-black/50 border border-cyber-border text-gray-200">
                   #{result.serialCode}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleExport}
-                className="px-3 py-1.5 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[10px] uppercase tracking-widest flex items-center gap-2 transition-colors"
+                className="min-h-[38px] px-4 py-2 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <Download className="size-3.5" /> EXPORT_JSON
               </button>
@@ -288,97 +288,97 @@ const NikSearch: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Identity Card */}
-              <div className="tactical-card p-6 space-y-5 relative overflow-hidden">
-                <div className="absolute top-0 right-0 p-2 opacity-10">
+              <div className="tactical-card p-5 sm:p-6 space-y-5 relative overflow-hidden">
+                <div className="absolute top-0 right-0 p-2 opacity-10 pointer-events-none">
                   <Fingerprint className="size-24 text-cyber-red" />
                 </div>
 
                 <div className="flex items-center gap-4 border-b border-cyber-border pb-4">
                   <div
-                    className={`p-3 rounded-full ${
+                    className={`p-3 rounded-sm border ${
                       result.gender === "LAKI-LAKI"
-                        ? "bg-blue-500/20 text-blue-400"
-                        : "bg-pink-500/20 text-pink-400"
+                        ? "bg-blue-500/15 border-blue-500/40 text-blue-400"
+                        : "bg-pink-500/15 border-pink-500/40 text-pink-400"
                     }`}
                   >
                     <User className="size-6" />
                   </div>
                   <div>
-                    <div className="text-[10px] text-gray-500 font-mono uppercase">Jenis_Kelamin</div>
+                    <div className="text-[11px] text-gray-400 font-mono uppercase">Jenis_Kelamin</div>
                     <div className="text-white font-bold tracking-widest">{result.gender}</div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-4 tabular-nums">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-[10px] text-gray-500 font-mono uppercase">
-                      <Calendar className="size-3 text-cyber-red" /> Tgl_Lahir
+                    <div className="flex items-center gap-2 text-[11px] text-gray-400 font-mono uppercase">
+                      <Calendar className="size-3.5 text-cyber-red" /> Tgl_Lahir
                     </div>
                     <div className="text-white text-sm font-bold uppercase">{result.dob}</div>
-                    <div className="text-[10px] font-mono text-gray-400">HARI {result.birthDay}</div>
+                    <div className="text-[11px] font-mono text-gray-400">HARI {result.birthDay}</div>
                   </div>
                   <div className="space-y-1 text-right">
-                    <div className="text-[10px] text-gray-500 font-mono uppercase">Estimasi_Usia</div>
+                    <div className="text-[11px] text-gray-400 font-mono uppercase">Estimasi_Usia</div>
                     <div className="text-white text-sm font-bold uppercase">{result.age} TAHUN</div>
-                    <div className="text-[10px] font-mono text-cyber-red">{result.generation}</div>
+                    <div className="text-[11px] font-mono text-cyber-red">{result.generation}</div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-cyber-border/50 font-mono">
-                  <div className="bg-black/30 p-2.5 border border-cyber-border/40">
-                    <div className="text-[9px] text-gray-500 uppercase flex items-center gap-1">
-                      <Sparkles className="size-3 text-cyber-red" /> Zodiak
+                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-cyber-border/50 font-mono tabular-nums">
+                  <div className="bg-black/30 p-3 border border-cyber-border/40">
+                    <div className="text-[11px] text-gray-400 uppercase flex items-center gap-1.5">
+                      <Sparkles className="size-3.5 text-cyber-red" /> Zodiak
                     </div>
-                    <div className="text-xs text-white mt-0.5">{result.zodiac}</div>
+                    <div className="text-xs text-white mt-1">{result.zodiac}</div>
                   </div>
-                  <div className="bg-black/30 p-2.5 border border-cyber-border/40">
-                    <div className="text-[9px] text-gray-500 uppercase flex items-center gap-1">
-                      <Hash className="size-3 text-cyber-red" /> No_Urut_Reg
+                  <div className="bg-black/30 p-3 border border-cyber-border/40">
+                    <div className="text-[11px] text-gray-400 uppercase flex items-center gap-1.5">
+                      <Hash className="size-3.5 text-cyber-red" /> No_Urut_Reg
                     </div>
-                    <div className="text-xs text-white mt-0.5">{result.serialCode}</div>
+                    <div className="text-xs text-white mt-1">{result.serialCode}</div>
                   </div>
                 </div>
               </div>
 
               {/* Region Card */}
-              <div className="tactical-card p-6 space-y-4">
+              <div className="tactical-card p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-cyber-red flex items-center gap-2 uppercase tracking-widest">
                     <MapPin className="size-4" /> Yurisdiksi_Wilayah
                   </h3>
-                  <span className="text-[9px] font-mono uppercase px-2 py-0.5 border border-cyber-border bg-black/40 flex items-center gap-1 text-gray-300">
+                  <span className="text-[11px] font-mono uppercase px-2.5 py-1 border border-cyber-border bg-black/40 flex items-center gap-1.5 text-gray-200">
                     {result.regionSource === "kemendagri" || result.regionSource === "emsifa" ? (
-                      <CheckCircle2 className="size-3 text-emerald-400" />
+                      <CheckCircle2 className="size-3.5 text-emerald-400" />
                     ) : (
-                      <AlertTriangle className="size-3 text-yellow-500" />
+                      <AlertTriangle className="size-3.5 text-yellow-400" />
                     )}
                     SUMBER: {result.regionSource}
                   </span>
                 </div>
 
-                <div className="space-y-3 font-mono">
+                <div className="space-y-3 font-mono tabular-nums">
                   <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[9px] text-gray-500 uppercase">Provinsi</div>
+                      <div className="text-[11px] text-gray-400 uppercase">Provinsi</div>
                       <div className="text-xs text-white uppercase mt-0.5">{result.province}</div>
                     </div>
-                    <span className="text-[10px] text-cyber-red/80">{result.provCode}</span>
+                    <span className="text-xs text-cyber-red/90">{result.provCode}</span>
                   </div>
                   <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[9px] text-gray-500 uppercase">Kabupaten / Kota</div>
+                      <div className="text-[11px] text-gray-400 uppercase">Kabupaten / Kota</div>
                       <div className="text-xs text-white uppercase mt-0.5">{result.city}</div>
                     </div>
-                    <span className="text-[10px] text-cyber-red/80">
+                    <span className="text-xs text-cyber-red/90">
                       {result.provCode}.{result.cityCode}
                     </span>
                   </div>
                   <div className="bg-black/30 p-3 border border-cyber-border/50 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[9px] text-gray-500 uppercase">Kecamatan</div>
+                      <div className="text-[11px] text-gray-400 uppercase">Kecamatan</div>
                       <div className="text-xs text-white uppercase mt-0.5">{result.district}</div>
                     </div>
-                    <span className="text-[10px] text-cyber-red/80">
+                    <span className="text-xs text-cyber-red/90">
                       {result.provCode}.{result.cityCode}.{result.distCode}
                     </span>
                   </div>
@@ -390,14 +390,12 @@ const NikSearch: React.FC = () => {
       </AnimatePresence>
 
       <div className="max-w-4xl mx-auto tactical-card p-4 bg-yellow-500/5 border-yellow-500/30 flex gap-4 items-start">
-        <Info className="size-5 text-yellow-500 shrink-0 mt-1" />
-        <div className="space-y-1">
-          <p className="text-[10px] text-yellow-500/80 font-mono uppercase font-bold leading-relaxed">
-            DISCLAIMER: ANALISIS INI HANYA BERDASARKAN DEKODE FORMULA KODE WILAYAH KEMENDAGRI &amp; TANGGAL LAHIR NIK.
-            SISTEM TIDAK MENGAKSES DATABASE DUKCAPIL ATAU MENYIMPAN DATA PRIBADI. KODE WILAYAH PEMEKARAN LAMA DAPAT
-            MENGALAMI PERUBAHAN NAMA.
-          </p>
-        </div>
+        <Info className="size-5 text-yellow-400 shrink-0 mt-0.5" />
+        <p className="text-[11px] text-yellow-300/90 font-mono uppercase font-semibold leading-relaxed">
+          DISCLAIMER: ANALISIS INI HANYA BERDASARKAN DEKODE FORMULA KODE WILAYAH KEMENDAGRI &amp; TANGGAL LAHIR NIK.
+          SISTEM TIDAK MENGAKSES DATABASE DUKCAPIL ATAU MENYIMPAN DATA PRIBADI. KODE WILAYAH PEMEKARAN LAMA DAPAT
+          MENGALAMI PERUBAHAN NAMA.
+        </p>
       </div>
     </div>
   );
