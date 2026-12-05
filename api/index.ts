@@ -26,12 +26,14 @@ import {
 import { runWebDossierEngine, isSafePublicHttpUrl } from "../src/shared/webDossier";
 import { MmdbReader, ipToBytes } from "../src/shared/mmdbReader";
 import { IpIntelLists, lookupOfflineIp, OfflineIpMatch } from "../src/shared/ipIntelligenceDb";
+import { analyzeUrlWithThreatDb, UrlThreatDbSets } from "../src/shared/urlThreatAnalyzer";
 
 let serverCityV4Reader: MmdbReader | null | undefined;
 let serverCityV6Reader: MmdbReader | null | undefined;
 let serverAsnReader: MmdbReader | null | undefined;
 let serverIpLists: { lists: IpIntelLists; torSet: Set<string> } | null | undefined;
 let serverKemendagri: { p: Record<string, string>; r: Record<string, string>; d: Record<string, string>; v?: Record<string, string[]> } | null | undefined;
+let serverUrlThreatDb: UrlThreatDbSets | null | undefined;
 
 function resolveDbAssetPath(filename: string): string | null {
   const candidates = [
@@ -93,6 +95,27 @@ function lookupOfflineIpServer(ip: string): OfflineIpMatch | null {
     lists: listsBundle?.lists ?? null,
     torSet: listsBundle?.torSet
   });
+}
+
+function getServerUrlThreatDb(): UrlThreatDbSets | null {
+  if (serverUrlThreatDb === undefined) {
+    const p = resolveDbAssetPath("url-intel-db.json");
+    if (!p) {
+      serverUrlThreatDb = null;
+    } else {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf-8")) as {
+        maliciousHosts?: string[];
+        shorteners?: string[];
+        trackers?: string[];
+      };
+      serverUrlThreatDb = {
+        maliciousSet: new Set((parsed.maliciousHosts || []).map((x) => x.toLowerCase())),
+        shortenersSet: new Set((parsed.shorteners || []).map((x) => x.toLowerCase())),
+        trackersSet: new Set((parsed.trackers || []).map((x) => x.toLowerCase()))
+      };
+    }
+  }
+  return serverUrlThreatDb;
 }
 
 function getServerKemendagri() {
@@ -1397,6 +1420,21 @@ app.post("/api/osint/url-inspect", async (req, res) => {
     });
   }
 
+  const threatIntel = analyzeUrlWithThreatDb(
+    finalHost,
+    hops.map((h) => h.host),
+    externalScripts,
+    getServerUrlThreatDb()
+  );
+  for (const tf of threatIntel.findings) {
+    riskScore += tf.scoreDelta;
+    findings.push({
+      severity: tf.severity,
+      label: tf.label,
+      detail: tf.detail
+    });
+  }
+
   const clampedScore = Math.min(100, riskScore);
   const riskLevel = clampedScore >= 50 ? "RISIKO TINGGI" : clampedScore >= 20 ? "PERLU WASPADA" : "RENDAH / NORMAL";
 
@@ -1404,6 +1442,7 @@ app.post("/api/osint/url-inspect", async (req, res) => {
     inputUrl: safeInitial,
     finalUrl: finalHop?.url || currentUrl,
     finalHost,
+    registrableDomain: threatIntel.registrableDomain,
     resolvedIp: finalHop?.resolvedIp || null,
     redirectCount: Math.max(0, hops.length - 1),
     hops,
@@ -1985,6 +2024,40 @@ app.post("/api/osint/web-dossier", async (req, res) => {
             } catch {
               return null;
             }
+          }
+        },
+        pdfFallbackExtractor: async (bytes) => {
+          try {
+            const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+            const task = pdfjs.getDocument({
+              data: new Uint8Array(bytes),
+              useSystemFonts: true,
+              verbosity: 0
+            });
+            const doc = await task.promise;
+            const meta = await doc.getMetadata().catch(() => null);
+            const info = (meta?.info || {}) as Record<string, unknown>;
+            const pages = Math.min(doc.numPages, 20);
+            const parts: string[] = [];
+            for (let i = 1; i <= pages; i++) {
+              const p = await doc.getPage(i);
+              const c = await p.getTextContent();
+              const txt = c.items.map((it: any) => (typeof it?.str === "string" ? it.str : "")).join(" ").trim();
+              if (txt) parts.push(txt);
+            }
+            const pageCount = doc.numPages;
+            await doc.cleanup().catch(() => undefined);
+            await (doc as unknown as { destroy?: () => Promise<void> }).destroy?.().catch(() => undefined);
+            return {
+              text: parts.join(" ").replace(/\s+/g, " ").trim(),
+              pageCount,
+              title: typeof info.Title === "string" ? info.Title : undefined,
+              author: typeof info.Author === "string" ? info.Author : undefined,
+              creator: typeof info.Creator === "string" ? info.Creator : undefined,
+              producer: typeof info.Producer === "string" ? info.Producer : undefined
+            };
+          } catch {
+            return null;
           }
         }
       },

@@ -163,10 +163,15 @@ export default function UrlInspector() {
                   <div className="text-white break-all mt-0.5">{result.finalUrl}</div>
                 </div>
                 <div className="bg-black/40 p-3 border border-cyber-border/50">
-                  <div className="text-[11px] text-gray-400 uppercase">Host &amp; IP_Resolusi</div>
+                  <div className="text-[11px] text-gray-400 uppercase">Host, PSL Root &amp; IP</div>
                   <div className="text-white mt-0.5">
                     {result.finalHost} {result.resolvedIp ? `(${result.resolvedIp})` : ""}
                   </div>
+                  {result.registrableDomain && (
+                    <div className="text-[11px] text-cyan-300 mt-0.5">
+                      Domain Registrable (PSL): {result.registrableDomain}
+                    </div>
+                  )}
                 </div>
                 <div className="bg-black/40 p-3 border border-cyber-border/50">
                   <div className="text-[11px] text-gray-400 uppercase">Total_Redirect</div>

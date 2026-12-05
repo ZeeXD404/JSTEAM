@@ -44,7 +44,8 @@ import {
   pickStealthProfile
 } from "../shared/httpStealth";
 import { runWebDossierEngine, isSafePublicHttpUrl } from "../shared/webDossier";
-import { loadKemendagriDataset, lookupOfflineIpClient } from "./offlineDbLoader";
+import { analyzeUrlWithThreatDb } from "../shared/urlThreatAnalyzer";
+import { loadKemendagriDataset, loadUrlIntelDb, lookupOfflineIpClient } from "./offlineDbLoader";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
@@ -1750,6 +1751,22 @@ export async function nativeInspectUrl(rawInput: string): Promise<UrlInspectResu
     findings.push({ severity: "SEDANG", label: "Form Login pada Domain Berisiko", detail: "Verifikasi keaslian domain sebelum login." });
   }
 
+  const threatDb = await loadUrlIntelDb().catch(() => null);
+  const threatIntel = analyzeUrlWithThreatDb(
+    finalHost,
+    hops.map((h) => h.host),
+    externalScripts,
+    threatDb
+  );
+  for (const tf of threatIntel.findings) {
+    riskScore += tf.scoreDelta;
+    findings.push({
+      severity: tf.severity,
+      label: tf.label,
+      detail: tf.detail
+    });
+  }
+
   const clampedScore = Math.min(100, riskScore);
   const riskLevel = clampedScore >= 50 ? "RISIKO TINGGI" : clampedScore >= 20 ? "PERLU WASPADA" : "RENDAH / NORMAL";
 
@@ -1757,6 +1774,7 @@ export async function nativeInspectUrl(rawInput: string): Promise<UrlInspectResu
     inputUrl: safeInitial,
     finalUrl: finalHop?.url || currentUrl,
     finalHost,
+    registrableDomain: threatIntel.registrableDomain,
     resolvedIp: finalHop?.resolvedIp || null,
     redirectCount: Math.max(0, hops.length - 1),
     hops,
@@ -2348,7 +2366,23 @@ export async function nativeScanWebDossier(
           return null;
         }
       },
-      inflate: browserInflate
+      inflate: browserInflate,
+      pdfFallbackExtractor: async (bytes) => {
+        try {
+          const { analyzePdfForensics } = await import("../utils/forensicPdfOcr");
+          const rep = await analyzePdfForensics(bytes);
+          return {
+            text: rep.extractedText,
+            pageCount: rep.pageCount,
+            title: rep.metadata.Title,
+            author: rep.metadata.Author,
+            creator: rep.metadata.Creator,
+            producer: rep.metadata.Producer
+          };
+        } catch {
+          return null;
+        }
+      }
     },
     { profileUrls }
   );

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Wallet,
   Search,
@@ -11,12 +11,16 @@ import {
   Coins,
   Copy,
   Check,
-  Activity
+  Activity,
+  ShieldCheck,
+  KeyRound,
+  Cpu
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { traceCryptoWallet, downloadExportFile } from "../services/osintService";
 import { CryptoWalletResult } from "../types";
 import { copyToClipboard } from "../utils/clipboard";
+import { loadCryptoIntelDb, type CryptoIntelDataset, type CryptoLabelInfo } from "../services/offlineDbLoader";
 
 export default function CryptoTracer() {
   const [address, setAddress] = useState("");
@@ -25,6 +29,18 @@ export default function CryptoTracer() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CryptoWalletResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [cryptoDb, setCryptoDb] = useState<CryptoIntelDataset | null>(null);
+
+  // Offline BIP-39 & EVM 4-byte inspector
+  const [showOfflineTools, setShowOfflineTools] = useState(false);
+  const [bip39Input, setBip39Input] = useState("");
+  const [selectorInput, setSelectorInput] = useState("");
+
+  useEffect(() => {
+    loadCryptoIntelDb().then((db) => {
+      if (db) setCryptoDb(db);
+    });
+  }, []);
 
   const handleTrace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,12 +72,41 @@ export default function CryptoTracer() {
 
   const handleExport = () => {
     if (!result) return;
+    const attribution = lookupLabel(result.address);
     downloadExportFile(
       `crypto_${result.chain.toLowerCase()}_${result.address.slice(0, 10)}.json`,
-      JSON.stringify({ timestamp: new Date().toISOString(), ...result }, null, 2),
+      JSON.stringify({ timestamp: new Date().toISOString(), attribution, ...result }, null, 2),
       "application/json"
     );
   };
+
+  const lookupLabel = (addr: string): CryptoLabelInfo | null => {
+    if (!cryptoDb || !addr) return null;
+    return cryptoDb.knownLabels[addr] || cryptoDb.knownLabelsLower[addr.toLowerCase()] || null;
+  };
+
+  const resultLabel = result ? lookupLabel(result.address) : null;
+
+  // Analyze BIP-39 words offline
+  const bip39Tokens = bip39Input
+    .trim()
+    .toLowerCase()
+    .split(/[\s,;]+/)
+    .filter(Boolean);
+  const bip39Analysis =
+    bip39Tokens.length > 0 && cryptoDb
+      ? bip39Tokens.map((word) => ({
+          word,
+          valid: cryptoDb.bip39Set.has(word),
+          index: cryptoDb.bip39Set.has(word) ? cryptoDb.bip39Words.indexOf(word) + 1 : -1
+        }))
+      : [];
+  const validBip39Count = bip39Analysis.filter((x) => x.valid).length;
+
+  // Analyze EVM 4-byte calldata selector offline
+  const cleanHex = selectorInput.trim().toLowerCase();
+  const selectorPrefix = cleanHex.startsWith("0x") ? cleanHex.slice(0, 10) : cleanHex.length >= 8 ? `0x${cleanHex.slice(0, 8)}` : "";
+  const matchedSelector = cryptoDb && selectorPrefix.length === 10 ? cryptoDb.evmSelectors[selectorPrefix] || null : null;
 
   return (
     <div className="space-y-8 sm:space-y-10">
@@ -70,7 +115,7 @@ export default function CryptoTracer() {
           Crypto Wallet Tracer
         </h2>
         <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
-          On-Chain Balance, Token &amp; Transaction Recon (BTC / ETH / TRON / SOL)
+          On-Chain Balance, Sanctions/Exchange Attribution &amp; Offline BIP-39 / 4-Byte Inspector
         </p>
       </div>
 
@@ -102,7 +147,83 @@ export default function CryptoTracer() {
             LACAK
           </button>
         </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowOfflineTools((s) => !s)}
+            className="px-3.5 py-2 border border-cyber-border bg-black/60 hover:border-cyber-red text-gray-300 hover:text-white font-mono text-[11px] uppercase flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <KeyRound className="size-3.5 text-cyber-red" />
+            {showOfflineTools ? "TUTUP INSPEKTOR BIP-39 & EVM 4-BYTE" : "INSPEKTOR OFFLINE BIP-39 & EVM 4-BYTE"}
+          </button>
+        </div>
       </form>
+
+      {showOfflineTools && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6"
+        >
+          <div className="tactical-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-mono font-bold text-cyber-red uppercase tracking-widest flex items-center gap-2">
+                <KeyRound className="size-4" /> VALIDATOR BIP-39 ({cryptoDb?.bip39Words.length || 2048} KATA)
+              </h3>
+              {bip39Tokens.length > 0 && (
+                <span className="font-mono text-[11px] text-gray-300 tabular-nums">
+                  {validBip39Count}/{bip39Tokens.length} VALID
+                </span>
+              )}
+            </div>
+            <textarea
+              rows={2}
+              value={bip39Input}
+              onChange={(e) => setBip39Input(e.target.value)}
+              placeholder="Tempel 12/24 kata seed atau fragmen kata untuk cek keabsahan kamus BIP-39..."
+              className="w-full bg-black/60 border border-cyber-border p-3 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red"
+            />
+            {bip39Analysis.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+                {bip39Analysis.map((item, idx) => (
+                  <span
+                    key={`${item.word}-${idx}`}
+                    className={`px-2 py-0.5 border ${
+                      item.valid
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        : "border-red-500/40 bg-red-500/10 text-red-400"
+                    }`}
+                  >
+                    {item.word} {item.valid ? `#${item.index}` : "(INVALID)"}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="tactical-card p-5 space-y-3">
+            <h3 className="text-xs font-mono font-bold text-cyber-red uppercase tracking-widest flex items-center gap-2">
+              <Cpu className="size-4" /> DEKODER EVM 4-BYTE CALLDATA
+            </h3>
+            <input
+              type="text"
+              value={selectorInput}
+              onChange={(e) => setSelectorInput(e.target.value)}
+              placeholder="Contoh: 0xa9059cbb... (tx input hex)"
+              className="w-full bg-black/60 border border-cyber-border p-3 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red"
+            />
+            {selectorPrefix.length === 10 && (
+              <div className="p-3 bg-black/40 border border-cyber-border/70 font-mono text-xs">
+                <div className="text-[11px] text-gray-400 uppercase">Method Selector: {selectorPrefix}</div>
+                <div className={matchedSelector ? "text-emerald-400 font-bold mt-1" : "text-gray-400 mt-1"}>
+                  {matchedSelector || "Selector tidak ada di database 4-byte standar lokal."}
+                </div>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      )}
 
       <AnimatePresence>
         {error && (
@@ -122,6 +243,34 @@ export default function CryptoTracer() {
             animate={{ opacity: 1, y: 0 }}
             className="max-w-6xl mx-auto space-y-6"
           >
+            {resultLabel && (
+              <div
+                className={`p-4 border font-mono text-xs flex flex-wrap items-center justify-between gap-3 ${
+                  resultLabel.risk === "HIGH"
+                    ? "border-red-500 bg-red-500/15 text-red-200"
+                    : resultLabel.risk === "MEDIUM"
+                    ? "border-amber-500/60 bg-amber-500/10 text-amber-200"
+                    : "border-cyan-500/50 bg-cyan-500/10 text-cyan-200"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  {resultLabel.risk === "HIGH" ? (
+                    <ShieldAlert className="size-5 text-red-400 shrink-0" />
+                  ) : (
+                    <ShieldCheck className="size-5 text-cyan-400 shrink-0" />
+                  )}
+                  <div>
+                    <span className="uppercase font-bold mr-2">ATRIBUSI ENTITAS DIKENAL:</span>
+                    <span className="text-white font-bold">{resultLabel.name}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] uppercase">
+                  <span className="px-2.5 py-0.5 border border-current">{resultLabel.category}</span>
+                  <span className="px-2.5 py-0.5 border border-current font-bold">RISK: {resultLabel.risk}</span>
+                </div>
+              </div>
+            )}
+
             {/* Wallet Summary */}
             <div className="tactical-card p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-cyber-border pb-4">

@@ -12,11 +12,22 @@ import {
   Eraser,
   Hash,
   Camera,
-  CheckCircle2
+  CheckCircle2,
+  FileText,
+  ScanText,
+  Layers,
+  Fingerprint
 } from "lucide-react";
 import { motion } from "motion/react";
 import exifr from "exifr";
 import { downloadExportFile } from "../services/osintService";
+import {
+  analyzePdfForensics,
+  computeImageElaAndDhash,
+  runOfflineOcr,
+  type OcrForensicResult,
+  type PdfForensicReport
+} from "../utils/forensicPdfOcr";
 
 interface FileForensicInfo {
   name: string;
@@ -27,6 +38,7 @@ interface FileForensicInfo {
   sha256: string;
   width?: number;
   height?: number;
+  isPdf: boolean;
 }
 
 function formatFileSize(bytes: number): string {
@@ -82,15 +94,28 @@ function getImageDimensions(url: string): Promise<{ width: number; height: numbe
 export default function MetadataSearch() {
   const [metadata, setMetadata] = useState<Record<string, any> | null>(null);
   const [fileInfo, setFileInfo] = useState<FileForensicInfo | null>(null);
+  const [pdfReport, setPdfReport] = useState<PdfForensicReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stripping, setStripping] = useState(false);
   const [stripSuccess, setStripSuccess] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
 
+  // Offline OCR & ELA state
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrResult, setOcrResult] = useState<OcrForensicResult | null>(null);
+  const [elaLoading, setElaLoading] = useState(false);
+  const [elaResult, setElaResult] = useState<{
+    elaDataUrl: string;
+    dhashHex: string;
+    elaMaxDiff: number;
+  } | null>(null);
+  const [showElaOverlay, setShowElaOverlay] = useState(false);
+
   useEffect(() => {
     return () => {
-      if (preview) {
+      if (preview && preview.startsWith("blob:")) {
         URL.revokeObjectURL(preview);
       }
     };
@@ -104,49 +129,97 @@ export default function MetadataSearch() {
     setError(null);
     setMetadata(null);
     setFileInfo(null);
+    setPdfReport(null);
     setStripSuccess(null);
+    setOcrResult(null);
+    setOcrProgress(0);
+    setElaResult(null);
+    setShowElaOverlay(false);
 
     try {
       const buffer = await readFileOnce(file);
       const memoryBytes = new Uint8Array(buffer);
-      const memoryBlob = new Blob([memoryBytes], { type: file.type || "image/jpeg" });
-      const objectUrl = URL.createObjectURL(memoryBlob);
-      setPreview(objectUrl);
+      const isPdfFile =
+        file.type === "application/pdf" ||
+        file.name.toLowerCase().endsWith(".pdf") ||
+        (memoryBytes.length >= 5 &&
+          memoryBytes[0] === 0x25 &&
+          memoryBytes[1] === 0x50 &&
+          memoryBytes[2] === 0x44 &&
+          memoryBytes[3] === 0x46);
 
-      const [sha256, dims, parsed] = await Promise.all([
-        computeSha256HexFromBuffer(buffer),
-        getImageDimensions(objectUrl),
-        exifr
-          .parse(memoryBytes, {
-            tiff: true,
-            xmp: true,
-            icc: true,
-            iptc: true,
-            jfif: true,
-            ihdr: true
-          })
-          .catch(() => null)
-      ]);
+      const sha256 = await computeSha256HexFromBuffer(buffer);
 
-      setFileInfo({
-        name: file.name,
-        sizeBytes: file.size,
-        sizeLabel: formatFileSize(file.size),
-        type: file.type || "image/unknown",
-        lastModified: new Date(file.lastModified).toLocaleString("id-ID"),
-        sha256,
-        width: dims?.width,
-        height: dims?.height
-      });
+      if (isPdfFile) {
+        const report = await analyzePdfForensics(memoryBytes);
+        setPdfReport(report);
+        if (report.firstPageDataUrl) {
+          setPreview(report.firstPageDataUrl);
+        } else {
+          setPreview(null);
+        }
 
-      if (!parsed || Object.keys(parsed).length === 0) {
-        setMetadata({ _empty: "ZERO_METADATA_DETECTED: FILE_CLEANSED" });
+        setFileInfo({
+          name: file.name,
+          sizeBytes: file.size,
+          sizeLabel: formatFileSize(file.size),
+          type: file.type || "application/pdf",
+          lastModified: new Date(file.lastModified).toLocaleString("id-ID"),
+          sha256,
+          isPdf: true
+        });
+
+        const pdfMetaEntries = Object.keys(report.metadata).length
+          ? {
+              PageCount: report.pageCount,
+              ...(report.pdfFormatVersion ? { PDFFormatVersion: report.pdfFormatVersion } : {}),
+              ...report.metadata
+            }
+          : {
+              PageCount: report.pageCount,
+              _empty: "PDF_INFO_HEADER_MINIMAL"
+            };
+        setMetadata(pdfMetaEntries);
       } else {
-        setMetadata(parsed);
+        const memoryBlob = new Blob([memoryBytes], { type: file.type || "image/jpeg" });
+        const objectUrl = URL.createObjectURL(memoryBlob);
+        setPreview(objectUrl);
+
+        const [dims, parsed] = await Promise.all([
+          getImageDimensions(objectUrl),
+          exifr
+            .parse(memoryBytes, {
+              tiff: true,
+              xmp: true,
+              icc: true,
+              iptc: true,
+              jfif: true,
+              ihdr: true
+            })
+            .catch(() => null)
+        ]);
+
+        setFileInfo({
+          name: file.name,
+          sizeBytes: file.size,
+          sizeLabel: formatFileSize(file.size),
+          type: file.type || "image/unknown",
+          lastModified: new Date(file.lastModified).toLocaleString("id-ID"),
+          sha256,
+          width: dims?.width,
+          height: dims?.height,
+          isPdf: false
+        });
+
+        if (!parsed || Object.keys(parsed).length === 0) {
+          setMetadata({ _empty: "ZERO_METADATA_DETECTED: FILE_CLEANSED" });
+        } else {
+          setMetadata(parsed);
+        }
       }
     } catch {
       setError(
-        "File tidak dapat dibaca oleh browser (izin akses file terputus atau file berasal dari folder cloud/terproteksi). Coba pilih ulang file langsung dari penyimpanan lokal."
+        "File tidak dapat dibaca atau rusak. Pilih ulang file gambar (JPG/PNG/WebP) atau dokumen PDF langsung dari penyimpanan lokal."
       );
     } finally {
       setLoading(false);
@@ -155,7 +228,10 @@ export default function MetadataSearch() {
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
-    accept: { "image/*": [] },
+    accept: {
+      "image/*": [],
+      "application/pdf": [".pdf"]
+    },
     multiple: false,
     useFsAccessApi: false,
     onDragEnter: undefined,
@@ -163,17 +239,68 @@ export default function MetadataSearch() {
     onDragLeave: undefined
   });
 
+  const handleRunOcr = async () => {
+    if (!preview || ocrLoading) return;
+    setOcrLoading(true);
+    setOcrProgress(0);
+    setError(null);
+    try {
+      const res = await runOfflineOcr(preview, (pct) => setOcrProgress(pct));
+      setOcrResult(res);
+    } catch {
+      setError("Engine OCR offline gagal menginisialisasi model bahasa IND+ENG.");
+    } finally {
+      setOcrLoading(false);
+    }
+  };
+
+  const handleRunEla = async () => {
+    if (!preview || elaLoading) return;
+    setElaLoading(true);
+    setError(null);
+    try {
+      const res = await computeImageElaAndDhash(preview);
+      if (res) {
+        setElaResult(res);
+        setShowElaOverlay(true);
+      } else {
+        setError("Gagal menghitung Error Level Analysis & dHash pada gambar ini.");
+      }
+    } finally {
+      setElaLoading(false);
+    }
+  };
+
   const handleExportMetadata = () => {
     if (!fileInfo || !metadata) return;
     downloadExportFile(
       `forensic_${fileInfo.name.replace(/\.[^.]+$/, "")}.json`,
-      JSON.stringify({ fileInfo, metadata }, null, 2),
+      JSON.stringify(
+        {
+          fileInfo,
+          metadata,
+          ...(pdfReport
+            ? {
+                pdfForensics: {
+                  pageCount: pdfReport.pageCount,
+                  isScannedLikely: pdfReport.isScannedLikely,
+                  detectedEntities: pdfReport.detectedEntities,
+                  extractedText: pdfReport.extractedText
+                }
+              }
+            : {}),
+          ...(ocrResult ? { offlineOcr: ocrResult } : {}),
+          ...(elaResult ? { perceptualDhash: elaResult.dhashHex, elaMaxDiff: elaResult.elaMaxDiff } : {})
+        },
+        null,
+        2
+      ),
       "application/json"
     );
   };
 
   const handleStripExif = async () => {
-    if (!preview || !fileInfo) return;
+    if (!preview || !fileInfo || fileInfo.isPdf) return;
     setStripping(true);
     setStripSuccess(null);
 
@@ -220,16 +347,18 @@ export default function MetadataSearch() {
     }
   };
 
-  const metadataEntries = metadata && !metadata._empty ? Object.entries(metadata) : [];
+  const metadataEntries = metadata
+    ? Object.entries(metadata).filter(([k]) => k !== "_empty")
+    : [];
 
   return (
     <div className="space-y-8 sm:space-y-10">
       <div className="text-center">
         <h2 className="text-2xl sm:text-4xl font-sans uppercase tracking-[0.2em] sm:tracking-[0.25em] text-white">
-          Forensik Digital
+          Forensik Digital &amp; OCR Offline
         </h2>
         <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
-          EXIF/GPS Extraction, SHA-256 Hashing &amp; Metadata Sanitizer
+          EXIF/GPS, PDF.js Inspector, Tesseract OCR (IND+ENG), ELA Tampering &amp; dHash
         </p>
       </div>
 
@@ -240,15 +369,30 @@ export default function MetadataSearch() {
         }`}
       >
         <input {...getInputProps()} />
-        <ImageIcon className={`size-12 mb-4 transition-all duration-300 ${isDragActive ? "text-cyber-red scale-110" : "text-neutral-400"}`} />
-        <p className="font-mono text-xs text-gray-300 uppercase tracking-[0.2em]">
-          {isDragActive ? "LEPASKAN_UNTUK_ANALISIS_" : "UNGGAH_FILE_GAMBAR_UNTUK_PROBE_EXIF_"}
+        <div className="flex items-center gap-3 mb-4">
+          <ImageIcon
+            className={`size-10 transition-all duration-300 ${isDragActive ? "text-cyber-red scale-110" : "text-neutral-400"}`}
+          />
+          <FileText
+            className={`size-10 transition-all duration-300 ${isDragActive ? "text-cyber-red scale-110" : "text-neutral-400"}`}
+          />
+        </div>
+        <p className="font-mono text-xs text-gray-300 uppercase tracking-[0.18em]">
+          {isDragActive
+            ? "LEPASKAN_FILE_UNTUK_FORENSIK_"
+            : "UNGGAH_GAMBAR_(JPG/PNG/WEBP)_ATAU_DOKUMEN_PDF_"}
+        </p>
+        <p className="font-mono text-[11px] text-gray-500 mt-2">
+          100% Diproses Offline di Perangkat: EXIF, PDF Text &amp; Metadata, OCR Bahasa Indonesia/Inggris, ELA &amp; dHash
         </p>
       </div>
 
       {loading && (
-        <div className="flex justify-center py-12">
+        <div className="flex flex-col items-center justify-center py-12 gap-3">
           <Loader2 className="animate-spin size-10 text-cyber-red" />
+          <span className="font-mono text-xs text-gray-400 uppercase tracking-widest">
+            MENGANALISIS_STRUKTUR_BINER_DAN_METADATA...
+          </span>
         </div>
       )}
 
@@ -269,26 +413,58 @@ export default function MetadataSearch() {
           <div className="tactical-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <Hash className="size-5 text-cyber-red shrink-0" />
+                {fileInfo.isPdf ? (
+                  <FileText className="size-5 text-cyber-red shrink-0" />
+                ) : (
+                  <Hash className="size-5 text-cyber-red shrink-0" />
+                )}
                 <div>
                   <div className="text-xs font-bold text-white uppercase font-mono">{fileInfo.name}</div>
                   <div className="text-[11px] text-gray-400 font-mono tabular-nums">
                     {fileInfo.sizeLabel} • {fileInfo.type}
                     {fileInfo.width && fileInfo.height ? ` • ${fileInfo.width}×${fileInfo.height} px` : ""}
+                    {pdfReport ? ` • ${pdfReport.pageCount} Halaman` : ""}
                   </div>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleStripExif}
-                  disabled={stripping}
-                  className="min-h-[40px] px-4 py-2 bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500 hover:text-black text-emerald-400 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  {stripping ? <Loader2 className="size-3.5 animate-spin" /> : <Eraser className="size-3.5" />}
-                  HAPUS_EXIF &amp; UNDUH_BERSIH
-                </button>
+                {preview && (
+                  <button
+                    type="button"
+                    onClick={handleRunOcr}
+                    disabled={ocrLoading}
+                    className="min-h-[40px] px-4 py-2 bg-cyan-500/10 border border-cyan-500/40 hover:bg-cyan-500 hover:text-black text-cyan-300 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {ocrLoading ? <Loader2 className="size-3.5 animate-spin" /> : <ScanText className="size-3.5" />}
+                    {ocrLoading ? `OCR_OFFLINE (${ocrProgress}%)` : "EKSTRAK_TEKS_OCR (IND+ENG)"}
+                  </button>
+                )}
+
+                {preview && !fileInfo.isPdf && (
+                  <button
+                    type="button"
+                    onClick={handleRunEla}
+                    disabled={elaLoading}
+                    className="min-h-[40px] px-4 py-2 bg-amber-500/10 border border-amber-500/40 hover:bg-amber-500 hover:text-black text-amber-300 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {elaLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Layers className="size-3.5" />}
+                    ANALISIS_ELA &amp; DHASH
+                  </button>
+                )}
+
+                {!fileInfo.isPdf && (
+                  <button
+                    type="button"
+                    onClick={handleStripExif}
+                    disabled={stripping}
+                    className="min-h-[40px] px-4 py-2 bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500 hover:text-black text-emerald-400 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {stripping ? <Loader2 className="size-3.5 animate-spin" /> : <Eraser className="size-3.5" />}
+                    HAPUS_EXIF &amp; UNDUH_BERSIH
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleExportMetadata}
@@ -299,9 +475,18 @@ export default function MetadataSearch() {
               </div>
             </div>
 
-            <div className="bg-black/40 border border-cyber-border/60 p-3 font-mono text-xs">
-              <span className="text-gray-400 uppercase mr-2">SHA-256:</span>
-              <span className="text-emerald-400 break-all select-all">{fileInfo.sha256}</span>
+            <div className="bg-black/40 border border-cyber-border/60 p-3 font-mono text-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-gray-400 uppercase mr-2">SHA-256:</span>
+                <span className="text-emerald-400 break-all select-all">{fileInfo.sha256}</span>
+              </div>
+              {elaResult && (
+                <div className="flex items-center gap-2">
+                  <Fingerprint className="size-4 text-amber-400" />
+                  <span className="text-gray-400 uppercase">dHash (64-bit):</span>
+                  <span className="text-amber-300 font-bold select-all">{elaResult.dhashHex}</span>
+                </div>
+              )}
             </div>
 
             {stripSuccess && (
@@ -315,20 +500,54 @@ export default function MetadataSearch() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-6">
               <div className="tactical-card space-y-5">
-                <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
-                  <FileSearch className="size-5 text-cyber-red" /> PREVIEW_GAMBAR
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
+                    <FileSearch className="size-5 text-cyber-red" />{" "}
+                    {fileInfo.isPdf ? "PREVIEW_HALAMAN_1_PDF" : "PREVIEW_GAMBAR"}
+                  </h3>
+                  {elaResult && (
+                    <div className="flex gap-1.5 font-mono text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setShowElaOverlay(false)}
+                        className={`px-2.5 py-1 border cursor-pointer ${
+                          !showElaOverlay ? "border-cyber-red bg-cyber-red/20 text-white" : "border-cyber-border text-gray-400"
+                        }`}
+                      >
+                        ASLI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowElaOverlay(true)}
+                        className={`px-2.5 py-1 border cursor-pointer ${
+                          showElaOverlay ? "border-amber-400 bg-amber-500/20 text-amber-300" : "border-cyber-border text-gray-400"
+                        }`}
+                      >
+                        HEATMAP_ELA (MAX DIFF: {elaResult.elaMaxDiff})
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {preview && (
                   <div className="aspect-video bg-black/40 border border-cyber-border overflow-hidden">
                     <img
-                      src={preview}
+                      src={showElaOverlay && elaResult ? elaResult.elaDataUrl : preview}
                       alt="Preview"
-                      className="w-full h-full object-contain grayscale hover:grayscale-0 transition-all duration-500"
+                      className={`w-full h-full object-contain transition-all duration-500 ${
+                        showElaOverlay ? "" : "grayscale hover:grayscale-0"
+                      }`}
                     />
                   </div>
                 )}
 
-                {(metadata.Make || metadata.Model || metadata.DateTimeOriginal || metadata.Software) && (
+                {elaResult && showElaOverlay && (
+                  <div className="p-3 bg-amber-500/10 border border-amber-500/30 font-mono text-[11px] text-amber-200 leading-relaxed">
+                    Area yang menyala jauh lebih terang dari latar belakang mengindikasikan perbedaan rasio kompresi JPEG (potensi tempelan teks/objek/manipulasi lokal).
+                  </div>
+                )}
+
+                {(metadata.Make || metadata.Model || metadata.DateTimeOriginal || metadata.Software || metadata.Producer || metadata.Author) && (
                   <div className="grid grid-cols-2 gap-3 font-mono text-xs">
                     {metadata.Make && (
                       <div className="bg-black/30 p-3 border border-cyber-border/50">
@@ -346,10 +565,18 @@ export default function MetadataSearch() {
                         <div className="text-white mt-1 tabular-nums">{String(metadata.DateTimeOriginal)}</div>
                       </div>
                     )}
-                    {metadata.Software && (
+                    {metadata.Author && (
+                      <div className="bg-black/30 p-3 border border-cyber-border/50">
+                        <div className="text-[11px] text-gray-400 uppercase">Author_Dokumen</div>
+                        <div className="text-white mt-1 break-all">{String(metadata.Author)}</div>
+                      </div>
+                    )}
+                    {(metadata.Software || metadata.Producer || metadata.Creator) && (
                       <div className="bg-black/30 p-3 border border-cyber-border/50 col-span-2">
-                        <div className="text-[11px] text-gray-400 uppercase">Software / OS</div>
-                        <div className="text-white mt-1 break-all">{String(metadata.Software)}</div>
+                        <div className="text-[11px] text-gray-400 uppercase">Software / Generator</div>
+                        <div className="text-white mt-1 break-all">
+                          {[metadata.Software, metadata.Creator, metadata.Producer].filter(Boolean).map(String).join(" • ")}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -379,6 +606,108 @@ export default function MetadataSearch() {
                     </a>
                   </div>
                 </motion.div>
+              )}
+
+              {/* PDF Forensic Extracted Text & Entities */}
+              {pdfReport && (
+                <div className="tactical-card space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-white font-sans text-lg uppercase tracking-widest">
+                      <FileText className="size-5 text-cyber-red" /> EKSTRAKSI_TEKS_PDF
+                    </h3>
+                    {pdfReport.isScannedLikely && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase">
+                        TERINDIKASI_PDF_SCAN (KLIK OCR)
+                      </span>
+                    )}
+                  </div>
+
+                  {(pdfReport.detectedEntities.emails.length > 0 ||
+                    pdfReport.detectedEntities.phones.length > 0 ||
+                    pdfReport.detectedEntities.nikCandidates.length > 0 ||
+                    pdfReport.detectedEntities.handles.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px]">
+                      {pdfReport.detectedEntities.emails.length > 0 && (
+                        <div className="p-2.5 bg-black/40 border border-cyber-border/50">
+                          <div className="text-cyan-400 uppercase mb-1">Email Ditemukan:</div>
+                          <div className="text-white break-all">{pdfReport.detectedEntities.emails.join(", ")}</div>
+                        </div>
+                      )}
+                      {pdfReport.detectedEntities.phones.length > 0 && (
+                        <div className="p-2.5 bg-black/40 border border-cyber-border/50">
+                          <div className="text-emerald-400 uppercase mb-1">Telepon Ditemukan:</div>
+                          <div className="text-white break-all">{pdfReport.detectedEntities.phones.join(", ")}</div>
+                        </div>
+                      )}
+                      {pdfReport.detectedEntities.nikCandidates.length > 0 && (
+                        <div className="p-2.5 bg-black/40 border border-cyber-border/50">
+                          <div className="text-amber-400 uppercase mb-1">Kandidat NIK (16 Digit):</div>
+                          <div className="text-white break-all">{pdfReport.detectedEntities.nikCandidates.join(", ")}</div>
+                        </div>
+                      )}
+                      {pdfReport.detectedEntities.handles.length > 0 && (
+                        <div className="p-2.5 bg-black/40 border border-cyber-border/50">
+                          <div className="text-purple-400 uppercase mb-1">Handle / Username:</div>
+                          <div className="text-white break-all">{pdfReport.detectedEntities.handles.join(", ")}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="max-h-64 overflow-y-auto bg-black/50 border border-cyber-border p-3 font-mono text-xs text-gray-200 whitespace-pre-wrap leading-relaxed select-all">
+                    {pdfReport.extractedText || "Tidak ada lapisan teks embedded (dokumen kemungkinan berupa hasil scan gambar — gunakan tombol EKSTRAK_TEKS_OCR di atas)."}
+                  </div>
+                </div>
+              )}
+
+              {/* Offline OCR Result Card */}
+              {ocrResult && (
+                <div className="tactical-card border-cyan-500/40 bg-cyan-500/5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-white font-sans text-lg uppercase tracking-widest">
+                      <ScanText className="size-5 text-cyan-400" /> HASIL_OCR_OFFLINE
+                    </h3>
+                    <span className="font-mono text-xs text-cyan-300 border border-cyan-500/40 px-2 py-0.5">
+                      AKURASI: {ocrResult.confidence}%
+                    </span>
+                  </div>
+
+                  {(ocrResult.entities.emails.length > 0 ||
+                    ocrResult.entities.phones.length > 0 ||
+                    ocrResult.entities.nikCandidates.length > 0 ||
+                    ocrResult.entities.urls.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px]">
+                      {ocrResult.entities.nikCandidates.length > 0 && (
+                        <div className="p-2.5 bg-black/50 border border-amber-500/40">
+                          <div className="text-amber-300 uppercase mb-1">Kandidat NIK (OCR):</div>
+                          <div className="text-white break-all">{ocrResult.entities.nikCandidates.join(", ")}</div>
+                        </div>
+                      )}
+                      {ocrResult.entities.phones.length > 0 && (
+                        <div className="p-2.5 bg-black/50 border border-emerald-500/40">
+                          <div className="text-emerald-300 uppercase mb-1">No. HP / Telepon (OCR):</div>
+                          <div className="text-white break-all">{ocrResult.entities.phones.join(", ")}</div>
+                        </div>
+                      )}
+                      {ocrResult.entities.emails.length > 0 && (
+                        <div className="p-2.5 bg-black/50 border border-cyan-500/40">
+                          <div className="text-cyan-300 uppercase mb-1">Email (OCR):</div>
+                          <div className="text-white break-all">{ocrResult.entities.emails.join(", ")}</div>
+                        </div>
+                      )}
+                      {ocrResult.entities.urls.length > 0 && (
+                        <div className="p-2.5 bg-black/50 border border-purple-500/40">
+                          <div className="text-purple-300 uppercase mb-1">Tautan (OCR):</div>
+                          <div className="text-white break-all">{ocrResult.entities.urls.join(", ")}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="max-h-64 overflow-y-auto bg-black/60 border border-cyber-border p-3 font-mono text-xs text-white whitespace-pre-wrap leading-relaxed select-all">
+                    {ocrResult.text || "(Tidak ada teks terbaca pada gambar ini.)"}
+                  </div>
+                </div>
               )}
             </div>
 

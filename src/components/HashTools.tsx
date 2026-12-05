@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import CryptoJS from "crypto-js";
 import {
   Hash,
@@ -8,17 +8,22 @@ import {
   Download,
   SearchCode,
   ShieldCheck,
-  AlertTriangle
+  AlertTriangle,
+  Database,
+  Loader2,
+  ShieldAlert
 } from "lucide-react";
 import { motion } from "motion/react";
 import { downloadExportFile } from "../services/osintService";
 import { copyToClipboard } from "../utils/clipboard";
+import { loadPasswordAuditList } from "../services/offlineDbLoader";
 
 interface HashMatch {
   algorithm: string;
   bits: string;
   confidence: "TINGGI" | "SEDANG";
   details: string;
+  auditSupportedAlgo?: "MD5" | "SHA1" | "SHA256" | "SHA512";
 }
 
 interface JwtDecoded {
@@ -28,6 +33,20 @@ interface JwtDecoded {
   isExpired: boolean | null;
   expDate: string | null;
   iatDate: string | null;
+}
+
+interface PasswordEntropyReport {
+  length: number;
+  poolSize: number;
+  entropyBits: number;
+  rating: "KRITIS" | "LEMAH" | "SEDANG" | "KUAT" | "SANGAT KUAT";
+  crackTimeFastGpu: string;
+  crackTimeKdf: string;
+  hasLower: boolean;
+  hasUpper: boolean;
+  hasDigit: boolean;
+  hasSymbol: boolean;
+  inTop100k: boolean | null;
 }
 
 function decodeBase64Url(str: string): string {
@@ -91,62 +110,109 @@ function identifyHash(raw: string): { matches: HashMatch[]; jwt: JwtDecoded | nu
     });
   }
 
-  if (/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(val)) {
+  // Modular crypt, KDF, Cisco, CMS, LDAP, SRI & UUID signatures (50+ patterns)
+  if (/^\$2[abxy]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(val)) {
     const cost = val.slice(4, 6);
     matches.push({
-      algorithm: "bcrypt",
+      algorithm: "bcrypt / OpenBSD Blowfish",
       bits: "Modular Crypt (60 chars)",
       confidence: "TINGGI",
       details: `Work factor / cost = ${cost} (2^${cost} iterasi)`
     });
   } else if (/^\$argon2(id|i|d)\$/.test(val)) {
     matches.push({
-      algorithm: "Argon2",
-      bits: "Modular KDF",
+      algorithm: `Argon2${val.match(/^\$argon2(id|i|d)/)?.[1] || ""}`,
+      bits: "Memory-Hard KDF",
       confidence: "TINGGI",
       details: "Password hashing modern berbasis memori (PHC winner)"
     });
+  } else if (/^\$y\$/.test(val)) {
+    matches.push({ algorithm: "yescrypt ($y$)", bits: "Memory-Hard KDF", confidence: "TINGGI", details: "Format shadow default Debian/Ubuntu modern" });
+  } else if (/^\$7\$/.test(val) || /^scrypt\$/.test(val)) {
+    matches.push({ algorithm: "scrypt", bits: "Memory-Hard KDF", confidence: "TINGGI", details: "KDF berbasis memori dengan parameter N/r/p" });
   } else if (/^\$1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}$/.test(val)) {
     matches.push({ algorithm: "MD5-Crypt ($1$)", bits: "128-bit salted", confidence: "TINGGI", details: "Format shadow Unix klasik" });
+  } else if (/^\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}$/.test(val)) {
+    matches.push({ algorithm: "Apache APR1 MD5 ($apr1$)", bits: "128-bit salted", confidence: "TINGGI", details: "Hash autentikasi .htpasswd Apache HTTP Server" });
   } else if (/^\$5\$/.test(val)) {
     matches.push({ algorithm: "SHA-256-Crypt ($5$)", bits: "256-bit salted", confidence: "TINGGI", details: "Format shadow Linux" });
   } else if (/^\$6\$/.test(val)) {
     matches.push({ algorithm: "SHA-512-Crypt ($6$)", bits: "512-bit salted", confidence: "TINGGI", details: "Format shadow Linux modern" });
-  } else if (/^pbkdf2_sha256\$\d+\$/.test(val)) {
-    matches.push({ algorithm: "Django PBKDF2-SHA256", bits: "256-bit iterated", confidence: "TINGGI", details: "Format hash bawaan framework Django" });
-  } else if (/^\*[A-Fa-f0-9]{40}$/.test(val)) {
-    matches.push({ algorithm: "MySQL 4.1+ / SHA-1 double", bits: "160-bit", confidence: "TINGGI", details: "Hash password MySQL (* + 40 hex)" });
+  } else if (/^\$[PH]\$[./A-Za-z0-9]{31}$/.test(val)) {
+    matches.push({ algorithm: "WordPress / phpBB phpass ($P$ / $H$)", bits: "Iterated MD5 salted", confidence: "TINGGI", details: "Portable PHP password hashing framework" });
+  } else if (/^\$S\$[./A-Za-z0-9]{52}$/.test(val)) {
+    matches.push({ algorithm: "Drupal 7+ ($S$)", bits: "512-bit iterated salted", confidence: "TINGGI", details: "Format hash bawaan Drupal 7" });
+  } else if (/^pbkdf2_(sha256|sha1|sha512)\$\d+\$/.test(val) || /^\$pbkdf2-(sha256|sha512)\$/.test(val)) {
+    matches.push({ algorithm: "PBKDF2 (Django / Passlib)", bits: "Iterated HMAC KDF", confidence: "TINGGI", details: "Key derivation berbasis HMAC iteratif" });
+  } else if (/^\{SSHA\}[A-Za-z0-9+/=]{28,}$/.test(val)) {
+    matches.push({ algorithm: "LDAP Salted SHA-1 ({SSHA})", bits: "160-bit + salt", confidence: "TINGGI", details: "Direktori OpenLDAP / Active Directory" });
+  } else if (/^\{SHA\}[A-Za-z0-9+/=]{28}$/.test(val)) {
+    matches.push({ algorithm: "LDAP SHA-1 ({SHA})", bits: "160-bit Base64", confidence: "TINGGI", details: "Digest SHA-1 berkode Base64" });
+  } else if (/^\{MD5\}[A-Za-z0-9+/=]{24}$/.test(val)) {
+    matches.push({ algorithm: "LDAP MD5 ({MD5})", bits: "128-bit Base64", confidence: "TINGGI", details: "Digest MD5 berkode Base64" });
+  } else if (/^\*?[A-Fa-f0-9]{40}$/.test(val) && val.startsWith("*")) {
+    matches.push({ algorithm: "MySQL 4.1+ / MariaDB", bits: "160-bit double SHA-1", confidence: "TINGGI", details: "Hash password MySQL (* + 40 hex)" });
+  } else if (/^md5[a-f0-9]{32}$/i.test(val)) {
+    matches.push({ algorithm: "PostgreSQL MD5 Auth", bits: "128-bit", confidence: "TINGGI", details: "Prefix 'md5' + 32 hex (md5(password + username))" });
+  } else if (/^SCRAM-SHA-256\$\d+:/.test(val)) {
+    matches.push({ algorithm: "PostgreSQL / SASL SCRAM-SHA-256", bits: "256-bit", confidence: "TINGGI", details: "Salted Challenge Response Authentication Mechanism" });
+  } else if (/^\$4\$[./A-Za-z0-9]{43}$/.test(val)) {
+    matches.push({ algorithm: "Cisco IOS Type 4 (PBKDF2-SHA256)", bits: "256-bit", confidence: "TINGGI", details: "Hash secret perangkat jaringan Cisco IOS" });
+  } else if (/^\$8\$[./A-Za-z0-9]{14}\$[./A-Za-z0-9]{43}$/.test(val)) {
+    matches.push({ algorithm: "Cisco IOS Type 8 (PBKDF2-SHA256)", bits: "256-bit", confidence: "TINGGI", details: "Autentikasi secret Cisco Type 8" });
+  } else if (/^\$9\$[./A-Za-z0-9]{14}\$[./A-Za-z0-9]{43}$/.test(val)) {
+    matches.push({ algorithm: "Cisco IOS Type 9 (scrypt)", bits: "scrypt", confidence: "TINGGI", details: "Autentikasi secret modern Cisco Type 9" });
+  } else if (/^0[0-9A-Fa-f]{4,}$/.test(val) && val.length % 2 === 0 && val.length >= 8 && val.length <= 52) {
+    matches.push({ algorithm: "Kandidat Cisco Type 7", bits: "Vigenere reversible", confidence: "SEDANG", details: "Enkripsi Vigenere lemah pada konfigurasi router Cisco" });
+  } else if (/^sha(256|384|512)-[A-Za-z0-9+/=]{32,}$/.test(val)) {
+    matches.push({ algorithm: "Subresource Integrity (SRI)", bits: "Base64 Digest", confidence: "TINGGI", details: "Checksum integritas skrip/aset web HTML" });
+  } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val)) {
+    const ver = val[14];
+    matches.push({ algorithm: `UUID v${ver}`, bits: "128-bit RFC 4122/9562", confidence: "TINGGI", details: `Unique Identifier versi ${ver}` });
+  } else if (/^[./A-Za-z0-9]{13}$/.test(val) && !/^[A-Za-z0-9]+$/.test(val)) {
+    matches.push({ algorithm: "Unix DES Crypt", bits: "56-bit salted", confidence: "SEDANG", details: "Format crypt 13 karakter tradisional" });
   }
 
   if (/^[A-Fa-f0-9]+$/.test(val)) {
     switch (val.length) {
       case 8:
-        matches.push({ algorithm: "CRC32 / Adler-32", bits: "32-bit", confidence: "SEDANG", details: "Checksum integritas non-kriptografis" });
+        matches.push({ algorithm: "CRC32 / CRC32B / Adler-32", bits: "32-bit", confidence: "SEDANG", details: "Checksum integritas non-kriptografis (atau FNV-1 32)" });
         break;
       case 16:
-        matches.push({ algorithm: "MySQL323 / xxHash64 / Half-MD5", bits: "64-bit", confidence: "SEDANG", details: "Hash 64-bit heksadesimal" });
+        matches.push({ algorithm: "MySQL323 / xxHash64 / Half-MD5 / SipHash", bits: "64-bit", confidence: "SEDANG", details: "Hash 64-bit heksadesimal" });
+        break;
+      case 24:
+        matches.push({ algorithm: "CRC-96 / Tiger-128 (96-bit slice)", bits: "96-bit", confidence: "SEDANG", details: "Digest 96-bit heksadesimal" });
         break;
       case 32:
-        matches.push({ algorithm: "MD5", bits: "128-bit", confidence: "TINGGI", details: "Digest MD5 standar (rentan collision)" });
-        matches.push({ algorithm: "NTLM / MD4", bits: "128-bit", confidence: "SEDANG", details: "Digest autentikasi Windows NTLM / LM" });
+        matches.push({ algorithm: "MD5", bits: "128-bit", confidence: "TINGGI", details: "Digest MD5 standar (rentan collision & dictionary audit)", auditSupportedAlgo: "MD5" });
+        matches.push({ algorithm: "NTLM / LM / MD4", bits: "128-bit", confidence: "SEDANG", details: "Digest autentikasi Windows SAM / Active Directory" });
+        matches.push({ algorithm: "RIPEMD-128 / Tiger-128", bits: "128-bit", confidence: "SEDANG", details: "Kandidat digest 128-bit alternatif" });
         break;
       case 40:
-        matches.push({ algorithm: "SHA-1", bits: "160-bit", confidence: "TINGGI", details: "Digest SHA-1 / Git commit hash" });
-        matches.push({ algorithm: "RIPEMD-160", bits: "160-bit", confidence: "SEDANG", details: "Sering dipakai di alamat kripto Bitcoin" });
+        matches.push({ algorithm: "SHA-1", bits: "160-bit", confidence: "TINGGI", details: "Digest SHA-1 / Git commit hash", auditSupportedAlgo: "SHA1" });
+        matches.push({ algorithm: "RIPEMD-160 / HAS-160", bits: "160-bit", confidence: "SEDANG", details: "Digunakan di alamat kripto Bitcoin & PKI" });
+        matches.push({ algorithm: "MySQL5 (tanpa asterisk)", bits: "160-bit", confidence: "SEDANG", details: "Double SHA-1 MySQL versi 4.1+" });
+        break;
+      case 48:
+        matches.push({ algorithm: "Tiger-192 / Haval-192", bits: "192-bit", confidence: "TINGGI", details: "Digest 192-bit standar Tiger" });
         break;
       case 56:
         matches.push({ algorithm: "SHA-224 / SHA3-224", bits: "224-bit", confidence: "TINGGI", details: "Keluarga SHA-2 / SHA-3 terpotong" });
+        matches.push({ algorithm: "Keccak-224 / Haval-224", bits: "224-bit", confidence: "SEDANG", details: "Kandidat digest 224-bit alternatif" });
         break;
       case 64:
-        matches.push({ algorithm: "SHA-256", bits: "256-bit", confidence: "TINGGI", details: "Standar integritas file & sertifikat modern" });
-        matches.push({ algorithm: "SHA3-256 / BLAKE2s", bits: "256-bit", confidence: "SEDANG", details: "Kandidat digest 256-bit lain" });
+        matches.push({ algorithm: "SHA-256", bits: "256-bit", confidence: "TINGGI", details: "Standar integritas file, TLS & blockchain modern", auditSupportedAlgo: "SHA256" });
+        matches.push({ algorithm: "SHA3-256 / Keccak-256", bits: "256-bit", confidence: "SEDANG", details: "Keluarga sponge Keccak / Ethereum" });
+        matches.push({ algorithm: "BLAKE2s-256 / BLAKE3 / GOST R 34.11-94", bits: "256-bit", confidence: "SEDANG", details: "Digest kecepatan tinggi 256-bit" });
         break;
       case 96:
         matches.push({ algorithm: "SHA-384 / SHA3-384", bits: "384-bit", confidence: "TINGGI", details: "Keluarga SHA-2 / SHA-3 384-bit" });
         break;
       case 128:
-        matches.push({ algorithm: "SHA-512", bits: "512-bit", confidence: "TINGGI", details: "Digest SHA-2 512-bit" });
-        matches.push({ algorithm: "SHA3-512 / Whirlpool / BLAKE2b", bits: "512-bit", confidence: "SEDANG", details: "Kandidat digest 512-bit lain" });
+        matches.push({ algorithm: "SHA-512", bits: "512-bit", confidence: "TINGGI", details: "Digest SHA-2 512-bit", auditSupportedAlgo: "SHA512" });
+        matches.push({ algorithm: "SHA3-512 / Keccak-512", bits: "512-bit", confidence: "SEDANG", details: "Keluarga sponge Keccak 512-bit" });
+        matches.push({ algorithm: "Whirlpool / BLAKE2b-512 / Skein-512", bits: "512-bit", confidence: "SEDANG", details: "Digest 512-bit alternatif" });
         break;
       default:
         matches.push({
@@ -182,6 +248,61 @@ async function webCryptoDigest(algo: "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512"
   return CryptoJS.SHA512(text).toString();
 }
 
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 1) return "< 1 detik";
+  if (seconds < 60) return `${Math.round(seconds)} detik`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} menit`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} jam`;
+  if (seconds < 31536000) return `${Math.round(seconds / 86400)} hari`;
+  const years = seconds / 31536000;
+  if (years < 1000) return `${years.toFixed(1)} tahun`;
+  if (years < 1_000_000) return `${Math.round(years / 1000)} ribu tahun`;
+  if (years < 1_000_000_000) return `${Math.round(years / 1_000_000)} juta tahun`;
+  return "> 1 miliar tahun";
+}
+
+function analyzePasswordStrength(password: string, dictSet: Set<string> | null): PasswordEntropyReport {
+  const hasLower = /[a-z]/.test(password);
+  const hasUpper = /[A-Z]/.test(password);
+  const hasDigit = /[0-9]/.test(password);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(password);
+
+  let poolSize = 0;
+  if (hasLower) poolSize += 26;
+  if (hasUpper) poolSize += 26;
+  if (hasDigit) poolSize += 10;
+  if (hasSymbol) poolSize += 33;
+  if (poolSize === 0) poolSize = 1;
+
+  const entropyBits = Math.round(password.length * Math.log2(poolSize) * 10) / 10;
+  const inTop100k = dictSet ? dictSet.has(password) : null;
+
+  let rating: PasswordEntropyReport["rating"] = "SEDANG";
+  if (inTop100k) rating = "KRITIS";
+  else if (entropyBits < 32) rating = "LEMAH";
+  else if (entropyBits < 56) rating = "SEDANG";
+  else if (entropyBits < 80) rating = "KUAT";
+  else rating = "SANGAT KUAT";
+
+  const combinations = Math.pow(poolSize, Math.min(password.length, 40));
+  const crackTimeFastGpu = inTop100k ? "Instan (< 0.01 detik — ada di kamus 100k)" : formatDuration(combinations / 1e10);
+  const crackTimeKdf = inTop100k ? "Instan (< 0.5 detik — ada di kamus 100k)" : formatDuration(combinations / 1e5);
+
+  return {
+    length: password.length,
+    poolSize,
+    entropyBits,
+    rating,
+    crackTimeFastGpu,
+    crackTimeKdf,
+    hasLower,
+    hasUpper,
+    hasDigit,
+    hasSymbol,
+    inTop100k
+  };
+}
+
 export default function HashTools() {
   const [mode, setMode] = useState<"identify" | "generate">("identify");
   const [hashInput, setHashInput] = useState("");
@@ -197,7 +318,86 @@ export default function HashTools() {
   } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
+  // Offline 100k dictionary audit state
+  const [auditRunning, setAuditRunning] = useState(false);
+  const [auditProgress, setAuditProgress] = useState(0);
+  const [auditResult, setAuditResult] = useState<{
+    status: "FOUND" | "NOT_FOUND";
+    plaintext?: string;
+    algo?: string;
+    checkedCount: number;
+  } | null>(null);
+
+  // Lazy cached Set for instant password-strength check in Generator tab
+  const [passwordSet, setPasswordSet] = useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (mode === "generate" && !passwordSet) {
+      loadPasswordAuditList().then((list) => {
+        if (list) setPasswordSet(new Set(list));
+      });
+    }
+  }, [mode, passwordSet]);
+
   const analysis = identifyHash(hashInput);
+  const auditableAlgo = analysis.matches.find((m) => m.auditSupportedAlgo)?.auditSupportedAlgo;
+  const entropyReport = plainInput ? analyzePasswordStrength(plainInput, passwordSet) : null;
+
+  const handleDictionaryAudit = async () => {
+    const targetHex = hashInput.trim().toLowerCase();
+    if (!targetHex || !auditableAlgo || auditRunning) return;
+
+    setAuditRunning(true);
+    setAuditProgress(0);
+    setAuditResult(null);
+
+    try {
+      const words = await loadPasswordAuditList();
+      if (!words || words.length === 0) {
+        setAuditResult({ status: "NOT_FOUND", checkedCount: 0 });
+        return;
+      }
+
+      const total = words.length;
+      const chunkSize = 2500;
+      const hashFn =
+        auditableAlgo === "MD5"
+          ? (s: string) => CryptoJS.MD5(s).toString()
+          : auditableAlgo === "SHA1"
+          ? (s: string) => CryptoJS.SHA1(s).toString()
+          : auditableAlgo === "SHA256"
+          ? (s: string) => CryptoJS.SHA256(s).toString()
+          : (s: string) => CryptoJS.SHA512(s).toString();
+
+      for (let i = 0; i < total; i += chunkSize) {
+        const end = Math.min(total, i + chunkSize);
+        for (let j = i; j < end; j++) {
+          const word = words[j];
+          if (hashFn(word) === targetHex) {
+            setAuditResult({
+              status: "FOUND",
+              plaintext: word,
+              algo: auditableAlgo,
+              checkedCount: j + 1
+            });
+            setAuditProgress(100);
+            setAuditRunning(false);
+            return;
+          }
+        }
+        setAuditProgress(Math.round((end / total) * 100));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+
+      setAuditResult({
+        status: "NOT_FOUND",
+        algo: auditableAlgo,
+        checkedCount: total
+      });
+    } finally {
+      setAuditRunning(false);
+    }
+  };
 
   const handleGenerate = async (text: string) => {
     setPlainInput(text);
@@ -245,7 +445,7 @@ export default function HashTools() {
           Hash &amp; Token Lab
         </h2>
         <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
-          Cryptographic Signature Identifier, JWT Inspector &amp; Digest Generator
+          50+ Signature Identifier, Offline 100k Password Audit, JWT Inspector &amp; Entropy Analyzer
         </p>
       </div>
 
@@ -258,7 +458,7 @@ export default function HashTools() {
             mode === "identify" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
-          <SearchCode className="size-4" /> IDENTIFIKASI &amp; JWT
+          <SearchCode className="size-4" /> IDENTIFIKASI &amp; AUDIT
         </button>
         <button
           type="button"
@@ -267,7 +467,7 @@ export default function HashTools() {
             mode === "generate" ? "bg-cyber-red text-black font-bold" : "text-gray-300 hover:text-white"
           }`}
         >
-          <KeyRound className="size-4" /> GENERATOR HASH
+          <KeyRound className="size-4" /> GENERATOR &amp; ENTROPI
         </button>
       </div>
 
@@ -275,16 +475,69 @@ export default function HashTools() {
         <div className="max-w-4xl mx-auto space-y-6">
           <div className="tactical-card p-5 sm:p-6 space-y-4">
             <label className="text-[11px] font-mono text-gray-300 uppercase tracking-widest flex items-center justify-between tabular-nums">
-              <span>TEMPEL HASH, BCRYPT, ARGON2, ATAU TOKEN JWT</span>
+              <span>TEMPEL HASH (MD5/SHA/BCRYPT/ARGON2/CISCO/LDAP) ATAU JWT</span>
               <span className="text-gray-400">{hashInput.trim().length} KARAKTER</span>
             </label>
             <textarea
               rows={3}
               value={hashInput}
-              onChange={(e) => setHashInput(e.target.value)}
+              onChange={(e) => {
+                setHashInput(e.target.value);
+                setAuditResult(null);
+              }}
               placeholder="Contoh: 5d41402abc4b2a76b9719d911017c592 atau eyJhbGciOiJIUzI1NiIs..."
               className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red transition-colors"
             />
+
+            {auditableAlgo && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="font-mono text-[11px] text-gray-400">
+                  Hash {auditableAlgo} terdeteksi — uji kekuatan terhadap 100.005 kamus password offline:
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDictionaryAudit}
+                  disabled={auditRunning}
+                  className="min-h-[40px] px-4 py-2 bg-amber-500/15 border border-amber-500/50 hover:bg-amber-500 hover:text-black text-amber-300 font-mono text-[11px] uppercase tracking-wider flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  {auditRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Database className="size-3.5" />}
+                  {auditRunning ? `AUDIT KAMUS (${auditProgress}%)` : "AUDIT KAMUS OFFLINE (100K)"}
+                </button>
+              </div>
+            )}
+
+            {auditResult && (
+              <div
+                className={`p-4 border font-mono text-xs flex flex-wrap items-center justify-between gap-3 ${
+                  auditResult.status === "FOUND"
+                    ? "border-red-500/50 bg-red-500/10 text-red-200"
+                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  {auditResult.status === "FOUND" ? (
+                    <ShieldAlert className="size-4 text-red-400 shrink-0" />
+                  ) : (
+                    <ShieldCheck className="size-4 text-emerald-400 shrink-0" />
+                  )}
+                  {auditResult.status === "FOUND" ? (
+                    <div>
+                      <span className="uppercase font-bold text-red-400 mr-2">KEBOCORAN KAMUS DITEMUKAN ({auditResult.algo}):</span>
+                      <span className="px-2 py-0.5 bg-black/60 border border-red-500/40 text-white select-all">
+                        {auditResult.plaintext}
+                      </span>
+                    </div>
+                  ) : (
+                    <span>
+                      Aman dari kamus umum: tidak ditemukan dalam {auditResult.checkedCount.toLocaleString("id-ID")} entri wordlist ({auditResult.algo}).
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] opacity-80 tabular-nums">
+                  {auditResult.checkedCount.toLocaleString("id-ID")} ENTITIES SCANNED
+                </span>
+              </div>
+            )}
           </div>
 
           {hashInput.trim() && (
@@ -323,7 +576,7 @@ export default function HashTools() {
                   </div>
                 ) : (
                   <div className="p-4 bg-black/30 border border-cyber-border text-xs font-mono text-gray-400">
-                    Pola tidak cocok dengan signature hash standar. Pastikan tidak ada spasi atau karakter tambahan.
+                    Pola tidak cocok dengan 50+ signature hash standar. Pastikan tidak ada spasi atau karakter tambahan.
                   </div>
                 )}
               </div>
@@ -388,7 +641,7 @@ export default function HashTools() {
         <div className="max-w-4xl mx-auto space-y-6">
           <div className="tactical-card p-5 sm:p-6 space-y-4">
             <label className="text-[11px] font-mono text-gray-300 uppercase tracking-widest block">
-              INPUT TEKS UNTUK MENGHASILKAN DIGEST KRIPTOGRAFI SECARA REAL-TIME
+              INPUT TEKS / PASSWORD UNTUK DIGEST KRIPTOGRAFI &amp; AUDIT ENTROPI REAL-TIME
             </label>
             <textarea
               rows={3}
@@ -398,6 +651,56 @@ export default function HashTools() {
               className="w-full bg-black/60 border border-cyber-border p-4 font-mono text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-cyber-red transition-colors"
             />
           </div>
+
+          {entropyReport && (
+            <div className="tactical-card p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyber-border pb-3">
+                <h3 className="text-xs font-mono font-bold text-white uppercase tracking-widest flex items-center gap-2">
+                  <Database className="size-4 text-cyber-red" /> ANALISIS_ENTROPI &amp; KAMUS_100K
+                </h3>
+                <span
+                  className={`px-3 py-1 text-[11px] font-mono uppercase border ${
+                    entropyReport.rating === "KRITIS" || entropyReport.rating === "LEMAH"
+                      ? "border-red-500/50 bg-red-500/15 text-red-400"
+                      : entropyReport.rating === "SEDANG"
+                      ? "border-yellow-500/40 bg-yellow-500/15 text-yellow-300"
+                      : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  }`}
+                >
+                  KEKUATAN: {entropyReport.rating} ({entropyReport.entropyBits} BITS)
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+                <div className="p-3 bg-black/40 border border-cyber-border/60">
+                  <div className="text-[11px] text-gray-400 uppercase">Status Kamus 100k</div>
+                  <div
+                    className={`mt-1 font-bold ${
+                      entropyReport.inTop100k
+                        ? "text-red-400"
+                        : entropyReport.inTop100k === false
+                        ? "text-emerald-400"
+                        : "text-gray-400"
+                    }`}
+                  >
+                    {entropyReport.inTop100k
+                      ? "RENTAN: ADA DI TOP 100K"
+                      : entropyReport.inTop100k === false
+                      ? "TIDAK ADA DI KAMUS 100K"
+                      : "MEMUAT KAMUS..."}
+                  </div>
+                </div>
+                <div className="p-3 bg-black/40 border border-cyber-border/60">
+                  <div className="text-[11px] text-gray-400 uppercase">Est. Crack GPU (Unsalted)</div>
+                  <div className="mt-1 text-white">{entropyReport.crackTimeFastGpu}</div>
+                </div>
+                <div className="p-3 bg-black/40 border border-cyber-border/60">
+                  <div className="text-[11px] text-gray-400 uppercase">Est. Crack Argon2/bcrypt</div>
+                  <div className="mt-1 text-white">{entropyReport.crackTimeKdf}</div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {digests && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="tactical-card p-5 sm:p-6 space-y-4">

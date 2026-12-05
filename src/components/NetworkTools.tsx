@@ -1,10 +1,33 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { getDNSRecords, getWhoisInfo, getDomainIntel, downloadExportFile } from "../services/osintService";
 import { DNSRecord, WhoisResult, DomainIntelResult } from "../types";
-import { Database, Loader2, Search, Zap, Lock, Globe, FileText, ShieldCheck, ShieldAlert, Download } from "lucide-react";
+import { loadSubdomainsWordlist } from "../services/offlineDbLoader";
+import { extractRegistrableDomain } from "../shared/urlThreatAnalyzer";
+import { runWithConcurrency } from "../shared/usernameCatalog";
+import { Database, Loader2, Search, Zap, Lock, Globe, FileText, ShieldCheck, ShieldAlert, Download, Radar } from "lucide-react";
 import { motion } from "motion/react";
 
 type SubTab = "dns_whois" | "ssl_headers" | "subdomains" | "robots";
+
+interface BruteforceHit {
+  fqdn: string;
+  ip: string;
+}
+
+async function resolveSubdomainDoh(fqdn: string): Promise<string | null> {
+  try {
+    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(fqdn)}&type=A`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { Status?: number; Answer?: { type: number; data: string }[] };
+    if (data.Status === 0 && Array.isArray(data.Answer) && data.Answer.length > 0) {
+      const aRec = data.Answer.find((a) => a.type === 1) || data.Answer[0];
+      return aRec?.data || "RESOLVED";
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export default function NetworkTools() {
   const [domain, setDomain] = useState("");
@@ -15,11 +38,21 @@ export default function NetworkTools() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // Active Subdomain Bruteforce state
+  const [bruteRunning, setBruteRunning] = useState(false);
+  const [bruteProgress, setBruteProgress] = useState(0);
+  const [bruteHits, setBruteHits] = useState<BruteforceHit[]>([]);
+  const bruteCancelRef = useRef(false);
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanDomain = domain.trim().replace(/^https?:\/\//i, "").split("/")[0].split("?")[0];
     if (!cleanDomain) return;
 
+    bruteCancelRef.current = true;
+    setBruteRunning(false);
+    setBruteHits([]);
+    setBruteProgress(0);
     setLoading(true);
     setError("");
     setDnsResults([]);
@@ -47,15 +80,54 @@ export default function NetworkTools() {
     }
   };
 
+  const handleActiveSubdomainBrute = async (limit: 150 | 1000) => {
+    const cleanDomain = domain.trim().replace(/^https?:\/\//i, "").split("/")[0].split("?")[0];
+    if (!cleanDomain || bruteRunning) return;
+
+    const rootDomain = extractRegistrableDomain(cleanDomain).registrableDomain || cleanDomain;
+    const wordlist = await loadSubdomainsWordlist();
+    if (!wordlist || wordlist.length === 0) return;
+
+    const subset = wordlist.slice(0, limit);
+    bruteCancelRef.current = false;
+    setBruteRunning(true);
+    setBruteProgress(0);
+    setBruteHits([]);
+
+    let done = 0;
+    const found: BruteforceHit[] = [];
+
+    await runWithConcurrency(subset, 12, async (sub) => {
+      if (bruteCancelRef.current) return;
+      const fqdn = `${sub}.${rootDomain}`;
+      const ip = await resolveSubdomainDoh(fqdn);
+      done++;
+      if (ip && !bruteCancelRef.current) {
+        found.push({ fqdn, ip });
+        setBruteHits([...found]);
+      }
+      if (done % 10 === 0 || done === subset.length) {
+        setBruteProgress(Math.round((done / subset.length) * 100));
+      }
+    });
+
+    setBruteRunning(false);
+    setBruteProgress(100);
+  };
+
   const handleExport = () => {
     downloadExportFile(
       `jst-osint-domain-${domain.trim()}.json`,
-      JSON.stringify({ timestamp: new Date().toISOString(), dnsResults, whoisResults, domainIntel }, null, 2),
+      JSON.stringify({ timestamp: new Date().toISOString(), dnsResults, whoisResults, domainIntel, activeSubdomains: bruteHits }, null, 2),
       "application/json"
     );
   };
 
   const hasAnyResult = dnsResults.length > 0 || Boolean(whoisResults) || Boolean(domainIntel);
+  const totalSubdomainsCount = new Set([
+    ...(domainIntel?.subdomains || []),
+    ...bruteHits.map((b) => b.fqdn)
+  ]).size;
 
   return (
     <div className="space-y-8 sm:space-y-10">
@@ -64,7 +136,7 @@ export default function NetworkTools() {
           Arsitektur Domain &amp; SSL
         </h2>
         <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
-          DNS Stack, RDAP WHOIS, TLS/SSL Inspection, Security Headers &amp; Subdomain Discovery
+          DNS Stack, RDAP WHOIS, TLS/SSL Inspection, Passive CT &amp; Active 3k-Wordlist Bruteforcer
         </p>
       </div>
 
@@ -95,7 +167,7 @@ export default function NetworkTools() {
               {[
                 { id: "dns_whois", label: "DNS & WHOIS", icon: Zap },
                 { id: "ssl_headers", label: "SSL & Headers", icon: Lock },
-                { id: "subdomains", label: `Subdomains (${domainIntel?.subdomains.length ?? 0})`, icon: Globe },
+                { id: "subdomains", label: `Subdomains (${totalSubdomainsCount})`, icon: Globe },
                 { id: "robots", label: "Robots & Security.txt", icon: FileText }
               ].map((t) => (
                 <button
@@ -292,24 +364,66 @@ export default function NetworkTools() {
           )}
 
           {subTab === "subdomains" && (
-            <div className="tactical-card space-y-4">
-              <div className="flex justify-between items-center border-b border-cyber-border pb-3">
+            <div className="tactical-card space-y-5">
+              <div className="flex flex-wrap justify-between items-center gap-3 border-b border-cyber-border pb-3">
                 <h3 className="flex items-center gap-3 text-white font-sans text-xl uppercase tracking-widest">
-                  <Globe className="size-5 text-cyber-red" /> CERTIFICATE_TRANSPARENCY_SUBDOMAINS
+                  <Globe className="size-5 text-cyber-red" /> SUBDOMAIN DISCOVERY (CT + ACTIVE WORDLIST)
                 </h3>
-                <span className="font-mono text-xs text-gray-400 tabular-nums">IP: {domainIntel?.resolvedIp || "-"}</span>
-              </div>
-              {domainIntel && domainIntel.subdomains.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[450px] overflow-y-auto pr-2 font-mono text-xs">
-                  {domainIntel.subdomains.map((sub) => (
-                    <div key={sub} className="bg-black/50 border border-cyber-border p-3 text-gray-200 truncate hover:border-cyber-red/50">
-                      {sub}
-                    </div>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => void handleActiveSubdomainBrute(150)}
+                    disabled={bruteRunning}
+                    className="min-h-[36px] px-3 py-1.5 bg-cyan-500/10 border border-cyan-500/40 hover:bg-cyan-500 hover:text-black text-cyan-300 uppercase flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {bruteRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Radar className="size-3.5" />}
+                    {bruteRunning ? `BRUTEFORCE (${bruteProgress}%)` : "ACTIVE SCAN (TOP 150)"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleActiveSubdomainBrute(1000)}
+                    disabled={bruteRunning}
+                    className="min-h-[36px] px-3 py-1.5 bg-cyber-red/10 border border-cyber-red/40 hover:bg-cyber-red hover:text-black text-cyber-red uppercase flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Radar className="size-3.5" /> DEEP BRUTE (1.000)
+                  </button>
                 </div>
-              ) : (
-                <p className="font-mono text-xs text-gray-400">Tidak ada subdomain publik tercatat di crt.sh atau permintaan timeout.</p>
+              </div>
+
+              {bruteHits.length > 0 && (
+                <div className="space-y-2">
+                  <div className="font-mono text-[11px] text-cyan-300 uppercase">
+                    Active DoH Wordlist Discoveries ({bruteHits.length}):
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-2 font-mono text-xs">
+                    {bruteHits.map((hit) => (
+                      <div key={hit.fqdn} className="bg-cyan-500/5 border border-cyan-500/40 p-3 flex items-center justify-between gap-2">
+                        <span className="text-white truncate">{hit.fqdn}</span>
+                        <span className="text-[11px] text-cyan-300 shrink-0 tabular-nums">{hit.ip}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
+
+              <div className="space-y-2">
+                <div className="font-mono text-[11px] text-gray-400 uppercase">
+                  Certificate Transparency Log (crt.sh — {domainIntel?.subdomains.length ?? 0}):
+                </div>
+                {domainIntel && domainIntel.subdomains.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[380px] overflow-y-auto pr-2 font-mono text-xs">
+                    {domainIntel.subdomains.map((sub) => (
+                      <div key={sub} className="bg-black/50 border border-cyber-border p-3 text-gray-200 truncate hover:border-cyber-red/50">
+                        {sub}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-mono text-xs text-gray-400">
+                    Tidak ada subdomain publik tercatat di crt.sh (coba tombol Active Scan DoH di atas).
+                  </p>
+                )}
+              </div>
             </div>
           )}
 

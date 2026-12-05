@@ -20,6 +20,14 @@ export interface DossierHttpAdapter {
     opts?: { timeoutMs?: number; maxBytes?: number; headers?: Record<string, string> }
   ) => Promise<{ status: number; finalUrl: string; data: Uint8Array; contentType?: string } | null>;
   inflate?: (compressed: Uint8Array) => Promise<Uint8Array | null>;
+  pdfFallbackExtractor?: (bytes: Uint8Array) => Promise<{
+    text: string;
+    pageCount?: number;
+    title?: string;
+    author?: string;
+    creator?: string;
+    producer?: string;
+  } | null>;
 }
 
 const DEFAULT_UA =
@@ -178,7 +186,8 @@ function extractTextOperatorsFromStream(streamLatin1: string): string {
 export async function extractPdfIntelligence(
   bytes: Uint8Array,
   target: string,
-  inflateFn?: (compressed: Uint8Array) => Promise<Uint8Array | null>
+  inflateFn?: (compressed: Uint8Array) => Promise<Uint8Array | null>,
+  pdfFallbackExtractor?: DossierHttpAdapter["pdfFallbackExtractor"]
 ): Promise<{
   verifiedPdf: boolean;
   title?: string;
@@ -264,6 +273,30 @@ export async function extractPdfIntelligence(
     }
   }
 
+  let finalTitle = title;
+  let finalAuthor = author;
+  let finalCreator = creator;
+  let finalProducer = producer;
+  let finalPageCount = pageCount;
+
+  // If raw stream parsing yielded little text or missing metadata, run full PDF.js decoder
+  const rawCombined = textSegments.join(" ").replace(/\s+/g, " ").trim();
+  if (pdfFallbackExtractor && (rawCombined.length < 180 || !finalPageCount)) {
+    try {
+      const pdfjsParsed = await pdfFallbackExtractor(bytes);
+      if (pdfjsParsed) {
+        if (pdfjsParsed.text) textSegments.push(pdfjsParsed.text);
+        if (!finalTitle && pdfjsParsed.title) finalTitle = pdfjsParsed.title;
+        if (!finalAuthor && pdfjsParsed.author) finalAuthor = pdfjsParsed.author;
+        if (!finalCreator && pdfjsParsed.creator) finalCreator = pdfjsParsed.creator;
+        if (!finalProducer && pdfjsParsed.producer) finalProducer = pdfjsParsed.producer;
+        if (pdfjsParsed.pageCount) finalPageCount = pdfjsParsed.pageCount;
+      }
+    } catch {
+      // ignore fallback extractor errors
+    }
+  }
+
   const combinedText = textSegments.join(" ").replace(/\s+/g, " ").trim();
   const pivots = extractPivotsFromText([combinedText], "pdf.local");
   const phones = extractPhonesFromText(combinedText);
@@ -271,12 +304,12 @@ export async function extractPdfIntelligence(
 
   return {
     verifiedPdf: true,
-    title,
-    author,
-    creator,
-    producer,
+    title: finalTitle,
+    author: finalAuthor,
+    creator: finalCreator,
+    producer: finalProducer,
     creationDate,
-    pageCount,
+    pageCount: finalPageCount,
     textPreview,
     emails: pivots.emails,
     phones,
@@ -693,7 +726,7 @@ export async function runWebDossierEngine(
         return;
       }
 
-      const intel = await extractPdfIntelligence(bin.data, target, adapter.inflate);
+      const intel = await extractPdfIntelligence(bin.data, target, adapter.inflate, adapter.pdfFallbackExtractor);
       const pdfTitle = intel.title || pdfEntry.title;
       const scopeMatch = matchesStrictTargetScope(
         `${pdfTitle} ${intel.author || ""} ${intel.textPreview || ""} ${pdfEntry.url}`,

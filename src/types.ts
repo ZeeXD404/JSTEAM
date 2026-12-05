@@ -347,6 +347,7 @@ export interface UrlInspectResult {
   inputUrl: string;
   finalUrl: string;
   finalHost: string;
+  registrableDomain?: string | null;
   resolvedIp: string | null;
   redirectCount: number;
   hops: {
