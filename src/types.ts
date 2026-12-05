@@ -67,6 +67,9 @@ export interface IPInfo {
   is_proxy?: boolean;
   is_hosting?: boolean;
   is_mobile?: boolean;
+  is_tor?: boolean;
+  cloud_provider?: string | null;
+  geo_source?: string;
   reverse_dns?: string[];
   blacklists?: IPBlacklistEntry[];
   open_ports?: IPPortEntry[];
@@ -89,6 +92,15 @@ export interface WhoisResult {
 export interface DomainIntelResult {
   domain: string;
   resolvedIp: string;
+  resolvedIpInfo?: {
+    country_code?: string;
+    country_name?: string;
+    city?: string;
+    asn?: string;
+    org?: string;
+    cloud_provider?: string | null;
+    is_tor?: boolean;
+  } | null;
   ssl: {
     subject: string;
     issuer: string;
@@ -327,6 +339,7 @@ export interface NikRegionResult {
   provName: string | null;
   cityName: string | null;
   distName: string | null;
+  villages?: string[];
   source: string;
 }
 

@@ -19,6 +19,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         workbox: {
           navigateFallbackDenylist: [/^\/api\//],
+          globIgnores: ['**/*.mmdb', '**/assets/db/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
         },
         manifest: {

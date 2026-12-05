@@ -25,6 +25,7 @@ interface NikData {
   province: string;
   city: string;
   district: string;
+  villages: string[];
   regionSource: string;
   dob: string;
   birthDay: string;
@@ -160,6 +161,7 @@ const NikSearch: React.FC = () => {
       let provinceName = PROVINCES[provCode] || `PROVINSI [${provCode}]`;
       let cityName = `KAB/KOTA [${provCode}.${cityCodeStr}]`;
       let districtName = `KECAMATAN [${provCode}.${cityCodeStr}.${distCodeStr}]`;
+      let villages: string[] = [];
       let regionSource = "lokal";
 
       try {
@@ -167,6 +169,7 @@ const NikSearch: React.FC = () => {
         if (region.provName) provinceName = region.provName.toUpperCase();
         if (region.cityName) cityName = region.cityName.toUpperCase();
         if (region.distName) districtName = region.distName.toUpperCase();
+        if (Array.isArray(region.villages)) villages = region.villages;
         regionSource = region.source || "lokal";
       } catch {
         // Keep local fallback labels if API is unreachable
@@ -181,6 +184,7 @@ const NikSearch: React.FC = () => {
         province: provinceName,
         city: cityName,
         district: districtName,
+        villages,
         regionSource,
         dob: birthDate.toLocaleDateString("id-ID", {
           day: "numeric",
@@ -347,7 +351,9 @@ const NikSearch: React.FC = () => {
                     <MapPin className="size-4" /> Yurisdiksi_Wilayah
                   </h3>
                   <span className="text-[11px] font-mono uppercase px-2.5 py-1 border border-cyber-border bg-black/40 flex items-center gap-1.5 text-gray-200">
-                    {result.regionSource === "kemendagri" || result.regionSource === "emsifa" ? (
+                    {result.regionSource === "kemendagri-offline" ||
+                    result.regionSource === "kemendagri" ||
+                    result.regionSource === "emsifa" ? (
                       <CheckCircle2 className="size-3.5 text-emerald-400" />
                     ) : (
                       <AlertTriangle className="size-3.5 text-yellow-400" />
@@ -382,6 +388,24 @@ const NikSearch: React.FC = () => {
                       {result.provCode}.{result.cityCode}.{result.distCode}
                     </span>
                   </div>
+                  {result.villages.length > 0 && (
+                    <div className="bg-black/30 p-3 border border-cyber-border/50 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-gray-400 uppercase">
+                        <span>Kelurahan / Desa Terdaftar</span>
+                        <span className="text-emerald-400">{result.villages.length} WILAYAH</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                        {result.villages.map((kel) => (
+                          <span
+                            key={kel}
+                            className="px-2 py-0.5 bg-black/70 border border-cyber-border text-[10px] text-gray-200 uppercase"
+                          >
+                            {kel}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

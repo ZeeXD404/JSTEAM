@@ -42,6 +42,7 @@ import {
   nativeScanWebDossier,
   nativeFetchPdfBytes
 } from "./nativeOsint";
+import { loadKemendagriDataset, lookupOfflineIpClient } from "./offlineDbLoader";
 
 export const getApiBaseUrl = () => "";
 
@@ -114,8 +115,25 @@ export const getIPInfo = async (ip: string): Promise<IPInfo> => {
   if (Capacitor.isNativePlatform()) {
     return nativeGetIPInfo(ip);
   }
-  const response = await axios.get(`${getApiBaseUrl()}/api/osint/ip/${encodeURIComponent(ip.trim())}`, { timeout: 18000 });
-  return response.data;
+  try {
+    const response = await axios.get(`${getApiBaseUrl()}/api/osint/ip/${encodeURIComponent(ip.trim())}`, {
+      timeout: 18000
+    });
+    return response.data;
+  } catch (err) {
+    const offline = await lookupOfflineIpClient(ip.trim()).catch(() => null);
+    if (offline) {
+      return {
+        ...offline,
+        continent: "",
+        is_public: true,
+        reverse_dns: [],
+        blacklists: [],
+        open_ports: []
+      };
+    }
+    throw err;
+  }
 };
 
 export const getDNSRecords = async (domain: string): Promise<DNSRecord[]> => {
@@ -174,11 +192,30 @@ export const getNikRegion = async (prov: string, city: string, dist: string): Pr
   if (Capacitor.isNativePlatform()) {
     return nativeGetNikRegion(prov, city, dist);
   }
-  const response = await axios.get(
-    `${getApiBaseUrl()}/api/osint/nik-region/${encodeURIComponent(prov)}/${encodeURIComponent(city)}/${encodeURIComponent(dist)}`,
-    { timeout: 18000 }
-  );
-  return response.data;
+  try {
+    const response = await axios.get(
+      `${getApiBaseUrl()}/api/osint/nik-region/${encodeURIComponent(prov)}/${encodeURIComponent(city)}/${encodeURIComponent(dist)}`,
+      { timeout: 18000 }
+    );
+    return response.data;
+  } catch (err) {
+    const db = await loadKemendagriDataset().catch(() => null);
+    if (db) {
+      const kCity = `${prov}.${city}`;
+      const kDist = `${prov}.${city}.${dist}`;
+      return {
+        provCode: prov,
+        cityCode: city,
+        distCode: dist,
+        provName: db.p?.[prov] || null,
+        cityName: db.r?.[kCity] || null,
+        distName: db.d?.[kDist] || null,
+        villages: db.v?.[kDist] || [],
+        source: db.d?.[kDist] ? "kemendagri-offline" : "fallback"
+      };
+    }
+    throw err;
+  }
 };
 
 export const inspectUrl = async (url: string): Promise<UrlInspectResult> => {

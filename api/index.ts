@@ -8,6 +8,7 @@ import cors from "cors";
 import { promisify } from "util";
 import crypto from "crypto";
 import zlib from "zlib";
+import fs from "fs";
 
 import {
   scanUsernameSites,
@@ -23,6 +24,84 @@ import {
   buildPlatformApiHeaders
 } from "../src/shared/httpStealth";
 import { runWebDossierEngine, isSafePublicHttpUrl } from "../src/shared/webDossier";
+import { MmdbReader, ipToBytes } from "../src/shared/mmdbReader";
+import { IpIntelLists, lookupOfflineIp, OfflineIpMatch } from "../src/shared/ipIntelligenceDb";
+
+let serverCityV4Reader: MmdbReader | null | undefined;
+let serverCityV6Reader: MmdbReader | null | undefined;
+let serverAsnReader: MmdbReader | null | undefined;
+let serverIpLists: { lists: IpIntelLists; torSet: Set<string> } | null | undefined;
+let serverKemendagri: { p: Record<string, string>; r: Record<string, string>; d: Record<string, string>; v?: Record<string, string[]> } | null | undefined;
+
+function resolveDbAssetPath(filename: string): string | null {
+  const candidates = [
+    path.join(process.cwd(), "public", "assets", "db", filename),
+    path.join(process.cwd(), "dist", "assets", "db", filename)
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function getServerMmdb(kind: "city4" | "city6" | "asn"): MmdbReader | null {
+  if (kind === "city4") {
+    if (serverCityV4Reader === undefined) {
+      const p = resolveDbAssetPath("geolite2-city-ipv4.mmdb");
+      serverCityV4Reader = p ? new MmdbReader(new Uint8Array(fs.readFileSync(p))) : null;
+    }
+    return serverCityV4Reader;
+  }
+  if (kind === "city6") {
+    if (serverCityV6Reader === undefined) {
+      const p = resolveDbAssetPath("geolite2-city-ipv6.mmdb");
+      serverCityV6Reader = p ? new MmdbReader(new Uint8Array(fs.readFileSync(p))) : null;
+    }
+    return serverCityV6Reader;
+  }
+  if (serverAsnReader === undefined) {
+    const p = resolveDbAssetPath("asn.mmdb");
+    serverAsnReader = p ? new MmdbReader(new Uint8Array(fs.readFileSync(p))) : null;
+  }
+  return serverAsnReader;
+}
+
+function getServerIpLists(): { lists: IpIntelLists; torSet: Set<string> } | null {
+  if (serverIpLists === undefined) {
+    const p = resolveDbAssetPath("ip-intel-lists.json");
+    if (!p) {
+      serverIpLists = null;
+    } else {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf-8")) as IpIntelLists;
+      serverIpLists = {
+        lists: parsed,
+        torSet: new Set((parsed.torExits || []).map((x) => x.toLowerCase()))
+      };
+    }
+  }
+  return serverIpLists;
+}
+
+function lookupOfflineIpServer(ip: string): OfflineIpMatch | null {
+  const parsed = ipToBytes(ip);
+  if (!parsed) return null;
+  const listsBundle = getServerIpLists();
+  return lookupOfflineIp(ip, {
+    cityV4Reader: parsed.version === 4 ? getServerMmdb("city4") : null,
+    cityV6Reader: parsed.version === 6 ? getServerMmdb("city6") : null,
+    asnReader: getServerMmdb("asn"),
+    lists: listsBundle?.lists ?? null,
+    torSet: listsBundle?.torSet
+  });
+}
+
+function getServerKemendagri() {
+  if (serverKemendagri === undefined) {
+    const p = resolveDbAssetPath("kemendagri-wilayah.json");
+    serverKemendagri = p ? JSON.parse(fs.readFileSync(p, "utf-8")) : null;
+  }
+  return serverKemendagri;
+}
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -147,14 +226,17 @@ app.get("/api/osint/ip/:ip", async (req, res) => {
 
   const isPublic = !isPrivateOrReservedIp(ip);
   const encodedIp = encodeURIComponent(ip);
+  const offline = lookupOfflineIpServer(ip);
 
   try {
     const [geoPrimary, geoFallback, reverseDns, blacklists, openPorts] = await Promise.allSettled([
-      axios.get(`https://ipapi.co/${encodedIp}/json/`, { timeout: 5000 }),
-      axios.get(
-        `http://ip-api.com/json/${encodedIp}?fields=status,message,continent,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting,query`,
-        { timeout: 4000 }
-      ),
+      isPublic ? axios.get(`https://ipapi.co/${encodedIp}/json/`, { timeout: 4500 }) : Promise.resolve(null),
+      isPublic
+        ? axios.get(
+            `http://ip-api.com/json/${encodedIp}?fields=status,message,continent,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting,query`,
+            { timeout: 3500 }
+          )
+        : Promise.resolve(null),
       isPublic ? reverseDnsAsync(ip) : Promise.resolve([]),
       isPublic ? checkDnsBlacklists(ip) : Promise.resolve([]),
       isPublic
@@ -162,13 +244,16 @@ app.get("/api/osint/ip/:ip", async (req, res) => {
         : Promise.resolve([])
     ]);
 
-    const pData = geoPrimary.status === "fulfilled" && !geoPrimary.value.data?.error ? geoPrimary.value.data : null;
+    const pData =
+      geoPrimary.status === "fulfilled" && geoPrimary.value && !geoPrimary.value.data?.error
+        ? geoPrimary.value.data
+        : null;
     const fData =
-      geoFallback.status === "fulfilled" && geoFallback.value.data?.status === "success"
+      geoFallback.status === "fulfilled" && geoFallback.value && geoFallback.value.data?.status === "success"
         ? geoFallback.value.data
         : null;
 
-    if (!pData && !fData) {
+    if (!offline && !pData && !fData && isPublic) {
       return res.status(502).json({ error: "NODE_CONN_TIMEOUT" });
     }
 
@@ -178,29 +263,47 @@ app.get("/api/osint/ip/:ip", async (req, res) => {
     }
 
     res.json({
-      ip: pData?.ip || fData?.query || ip,
-      city: pData?.city || fData?.city || "",
-      region: pData?.region || fData?.regionName || "",
-      country_name: pData?.country_name || fData?.country || "",
-      country_code: pData?.country_code || fData?.countryCode || "",
+      ip: pData?.ip || fData?.query || offline?.ip || ip,
+      city: pData?.city || fData?.city || offline?.city || (!isPublic ? "JARINGAN LOKAL / PRIVAT" : ""),
+      region: pData?.region || fData?.regionName || offline?.region || "",
+      country_name: pData?.country_name || fData?.country || offline?.country_name || (!isPublic ? "RFC1918 / Loopback" : ""),
+      country_code: pData?.country_code || fData?.countryCode || offline?.country_code || "",
       continent: fData?.continent || "",
-      latitude: pData?.latitude ?? fData?.lat ?? null,
-      longitude: pData?.longitude ?? fData?.lon ?? null,
-      org: pData?.org || fData?.org || fData?.isp || "",
-      isp: fData?.isp || pData?.org || "",
-      asn: pData?.asn || (fData?.as ? String(fData.as).split(" ")[0] : ""),
-      asname: fData?.asname || fData?.as || "",
-      timezone: pData?.timezone || fData?.timezone || "",
-      postal: pData?.postal || fData?.zip || "",
+      latitude: pData?.latitude ?? fData?.lat ?? offline?.latitude ?? null,
+      longitude: pData?.longitude ?? fData?.lon ?? offline?.longitude ?? null,
+      org: offline?.org || pData?.org || fData?.org || fData?.isp || (!isPublic ? "Private Network Space" : ""),
+      isp: offline?.isp || fData?.isp || pData?.org || "",
+      asn: offline?.asn || pData?.asn || (fData?.as ? String(fData.as).split(" ")[0] : ""),
+      asname: offline?.asname || fData?.asname || fData?.as || "",
+      timezone: offline?.timezone || pData?.timezone || fData?.timezone || "",
+      postal: offline?.postal || pData?.postal || fData?.zip || "",
       is_public: isPublic,
-      is_proxy: Boolean(fData?.proxy),
-      is_hosting: Boolean(fData?.hosting),
-      is_mobile: Boolean(fData?.mobile),
+      is_proxy: Boolean(offline?.is_proxy || fData?.proxy),
+      is_hosting: Boolean(offline?.is_hosting || fData?.hosting),
+      is_mobile: Boolean(offline?.is_mobile || fData?.mobile),
+      is_tor: Boolean(offline?.is_tor),
+      cloud_provider: offline?.cloud_provider || null,
+      geo_source:
+        offline && (pData || fData)
+          ? "MaxMind GeoLite2 + ASN Offline + Live Probe"
+          : offline
+          ? offline.geo_source
+          : "Live Geo API",
       reverse_dns: rdns,
       blacklists: blacklists.status === "fulfilled" ? blacklists.value : [],
       open_ports: openPorts.status === "fulfilled" ? openPorts.value : []
     });
   } catch {
+    if (offline) {
+      return res.json({
+        ...offline,
+        continent: "",
+        is_public: isPublic,
+        reverse_dns: [],
+        blacklists: [],
+        open_ports: []
+      });
+    }
     res.status(500).json({ error: "NODE_CONN_TIMEOUT" });
   }
 });
@@ -436,9 +539,22 @@ app.get("/api/osint/domain-intel/:domain", async (req, res) => {
       ? secTxtRes.value.data.slice(0, 1000)
       : null;
 
+  const offlineIp = lookupOfflineIpServer(resolvedIp);
+
   res.json({
     domain,
     resolvedIp,
+    resolvedIpInfo: offlineIp
+      ? {
+          country_code: offlineIp.country_code,
+          country_name: offlineIp.country_name,
+          city: offlineIp.city,
+          asn: offlineIp.asn,
+          org: offlineIp.org,
+          cloud_provider: offlineIp.cloud_provider,
+          is_tor: offlineIp.is_tor
+        }
+      : null,
     ssl: sslRes.status === "fulfilled" ? sslRes.value : null,
     http: httpInfo,
     subdomains,
@@ -874,33 +990,48 @@ app.get("/api/osint/nik-region/:prov/:city/:dist", async (req, res) => {
   let provName: string | null = null;
   let cityName: string | null = null;
   let distName: string | null = null;
+  let villages: string[] = [];
   let source = "fallback";
 
-  // 1. Try Kemendagri-aligned wilayah.id first
-  try {
-    const [pRes, rRes, dRes] = await Promise.allSettled([
-      axios.get("https://wilayah.id/api/provinces.json", { timeout: 5000 }),
-      axios.get(`https://wilayah.id/api/regencies/${prov}.json`, { timeout: 5000 }),
-      axios.get(`https://wilayah.id/api/districts/${kemendagriCity}.json`, { timeout: 5000 })
-    ]);
+  // 0. Instant Offline Kemendagri Database Lookup (38 prov, 514 kab/kota, 7.285 kec, 83.762 kel/desa)
+  const offlineWilayah = getServerKemendagri();
+  if (offlineWilayah) {
+    if (offlineWilayah.p?.[prov]) provName = offlineWilayah.p[prov];
+    if (offlineWilayah.r?.[kemendagriCity]) cityName = offlineWilayah.r[kemendagriCity];
+    if (offlineWilayah.d?.[kemendagriDist]) {
+      distName = offlineWilayah.d[kemendagriDist];
+      villages = offlineWilayah.v?.[kemendagriDist] || [];
+      source = "kemendagri-offline";
+    }
+  }
 
-    if (pRes.status === "fulfilled" && Array.isArray(pRes.value.data?.data)) {
-      const foundProv = pRes.value.data.data.find((p: any) => p.code === prov);
-      if (foundProv?.name) provName = foundProv.name;
-    }
-    if (rRes.status === "fulfilled" && Array.isArray(rRes.value.data?.data)) {
-      const foundCity = rRes.value.data.data.find((r: any) => r.code === kemendagriCity);
-      if (foundCity?.name) cityName = foundCity.name;
-    }
-    if (dRes.status === "fulfilled" && Array.isArray(dRes.value.data?.data)) {
-      const foundDist = dRes.value.data.data.find((d: any) => d.code === kemendagriDist);
-      if (foundDist?.name) {
-        distName = foundDist.name;
-        source = "kemendagri";
+  // 1. Live Kemendagri-aligned wilayah.id fallback if missing from local file
+  if (!provName || !cityName || !distName) {
+    try {
+      const [pRes, rRes, dRes] = await Promise.allSettled([
+        axios.get("https://wilayah.id/api/provinces.json", { timeout: 5000 }),
+        axios.get(`https://wilayah.id/api/regencies/${prov}.json`, { timeout: 5000 }),
+        axios.get(`https://wilayah.id/api/districts/${kemendagriCity}.json`, { timeout: 5000 })
+      ]);
+
+      if (!provName && pRes.status === "fulfilled" && Array.isArray(pRes.value.data?.data)) {
+        const foundProv = pRes.value.data.data.find((p: any) => p.code === prov);
+        if (foundProv?.name) provName = foundProv.name;
       }
+      if (!cityName && rRes.status === "fulfilled" && Array.isArray(rRes.value.data?.data)) {
+        const foundCity = rRes.value.data.data.find((r: any) => r.code === kemendagriCity);
+        if (foundCity?.name) cityName = foundCity.name;
+      }
+      if (!distName && dRes.status === "fulfilled" && Array.isArray(dRes.value.data?.data)) {
+        const foundDist = dRes.value.data.data.find((d: any) => d.code === kemendagriDist);
+        if (foundDist?.name) {
+          distName = foundDist.name;
+          source = "kemendagri";
+        }
+      }
+    } catch {
+      // Fallback below
     }
-  } catch {
-    // Fallback below
   }
 
   // 2. Fallback to emsifa.com (handles 7-digit BPS district IDs via startsWith)
@@ -922,7 +1053,7 @@ app.get("/api/osint/nik-region/:prov/:city/:dist", async (req, res) => {
           list[parseInt(dist, 10) - 1];
         if (foundDist?.name) {
           distName = foundDist.name;
-          source = source === "kemendagri" ? "kemendagri" : "emsifa";
+          source = source === "kemendagri" || source === "kemendagri-offline" ? source : "emsifa";
         }
       }
     } catch {
@@ -937,6 +1068,7 @@ app.get("/api/osint/nik-region/:prov/:city/:dist", async (req, res) => {
     provName,
     cityName,
     distName,
+    villages,
     source
   });
 });

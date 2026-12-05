@@ -83,12 +83,22 @@ export default function IPSearch() {
               <span className={`px-3 py-1.5 border ${results.is_proxy ? "border-cyber-red text-cyber-red bg-cyber-red/10" : "border-cyber-border text-gray-300"}`}>
                 PROXY/VPN: {results.is_proxy ? "TERDETEKSI" : "TIDAK"}
               </span>
+              {results.is_tor && (
+                <span className="px-3 py-1.5 border border-red-500 text-red-400 bg-red-500/15 font-bold">
+                  TOR EXIT NODE
+                </span>
+              )}
               <span className={`px-3 py-1.5 border ${results.is_hosting ? "border-yellow-500 text-yellow-400 bg-yellow-500/10" : "border-cyber-border text-gray-300"}`}>
                 DATACENTER/HOSTING: {results.is_hosting ? "YA" : "TIDAK"}
               </span>
               <span className={`px-3 py-1.5 border ${results.is_mobile ? "border-blue-400 text-blue-400 bg-blue-500/10" : "border-cyber-border text-gray-300"}`}>
                 MOBILE CARRIER: {results.is_mobile ? "YA" : "TIDAK"}
               </span>
+              {results.cloud_provider && (
+                <span className="px-3 py-1.5 border border-cyan-500/60 text-cyan-300 bg-cyan-500/10">
+                  CLOUD: {results.cloud_provider}
+                </span>
+              )}
               {results.asn && (
                 <span className="px-3 py-1.5 border border-cyber-border text-white bg-black">
                   {results.asn}
@@ -126,6 +136,10 @@ export default function IPSearch() {
                   </span>
                 </div>
                 <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                  <span className="shrink-0">KODE_POS:</span>
+                  <span className="text-white tabular-nums text-right">{results.postal || "____"}</span>
+                </div>
+                <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
                   <span className="shrink-0">ZONA_WAKTU:</span>
                   <span className="text-white text-right break-all">{results.timezone || "TIDAK_DIKETAHUI"}</span>
                 </div>
@@ -157,6 +171,12 @@ export default function IPSearch() {
                     {hasCoords ? `${results.latitude}, ${results.longitude}` : "____"}
                   </span>
                 </div>
+                {results.geo_source && (
+                  <div className="flex justify-between border-b border-cyber-border pb-2 gap-4">
+                    <span className="shrink-0">SUMBER_DB:</span>
+                    <span className="text-emerald-400 text-right">{results.geo_source}</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

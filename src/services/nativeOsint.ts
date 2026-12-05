@@ -44,6 +44,7 @@ import {
   pickStealthProfile
 } from "../shared/httpStealth";
 import { runWebDossierEngine, isSafePublicHttpUrl } from "../shared/webDossier";
+import { loadKemendagriDataset, lookupOfflineIpClient } from "./offlineDbLoader";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
@@ -772,12 +773,16 @@ export async function nativeGetIPInfo(rawIp: string): Promise<IPInfo> {
   const reversedPtr = isIpv4(ip) ? `${ip.split(".").reverse().join(".")}.in-addr.arpa` : "";
   const reversedDnsbl = isIpv4(ip) ? ip.split(".").reverse().join(".") : "";
 
-  const [geoPrimary, geoFallback, ptrRes, shodanRes, dnsblRes] = await Promise.allSettled([
-    nativeRequest({ url: `https://ipapi.co/${encodedIp}/json/`, method: "GET" }),
-    nativeRequest({
-      url: `http://ip-api.com/json/${encodedIp}?fields=status,message,continent,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting,query`,
-      method: "GET"
-    }),
+  const offline = await lookupOfflineIpClient(ip).catch(() => null);
+
+  const [geoPrimarySettled, geoFallbackSettled, ptrSettled, shodanSettled, dnsblSettled] = await Promise.allSettled([
+    isPublic ? nativeRequest({ url: `https://ipapi.co/${encodedIp}/json/`, method: "GET" }) : Promise.resolve(null),
+    isPublic
+      ? nativeRequest({
+          url: `http://ip-api.com/json/${encodedIp}?fields=status,message,continent,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting,query`,
+          method: "GET"
+        })
+      : Promise.resolve(null),
     isPublic && reversedPtr ? dohQuery(reversedPtr, "PTR") : Promise.resolve([]),
     isPublic && isIpv4(ip)
       ? nativeRequest({ url: `https://internetdb.shodan.io/${encodedIp}`, method: "GET" })
@@ -794,18 +799,24 @@ export async function nativeGetIPInfo(rawIp: string): Promise<IPInfo> {
       : Promise.resolve([])
   ]);
 
-  const pRaw = geoPrimary.status === "fulfilled" ? asJson<any>(geoPrimary.value.data) : null;
+  const pRaw =
+    geoPrimarySettled.status === "fulfilled" && geoPrimarySettled.value
+      ? asJson<any>(geoPrimarySettled.value.data)
+      : null;
   const pData = pRaw && !pRaw.error ? pRaw : null;
-  const fRaw = geoFallback.status === "fulfilled" ? asJson<any>(geoFallback.value.data) : null;
+  const fRaw =
+    geoFallbackSettled.status === "fulfilled" && geoFallbackSettled.value
+      ? asJson<any>(geoFallbackSettled.value.data)
+      : null;
   const fData = fRaw && fRaw.status === "success" ? fRaw : null;
 
-  if (!pData && !fData) {
+  if (!offline && !pData && !fData && isPublic) {
     throw new Error("NODE_CONN_TIMEOUT");
   }
 
   const rdns: string[] = [];
-  if (ptrRes.status === "fulfilled" && Array.isArray(ptrRes.value)) {
-    for (const ans of ptrRes.value) {
+  if (ptrSettled.status === "fulfilled" && Array.isArray(ptrSettled.value)) {
+    for (const ans of ptrSettled.value) {
       if (ans.data) rdns.push(String(ans.data).replace(/\.$/, ""));
     }
   }
@@ -826,8 +837,8 @@ export async function nativeGetIPInfo(rawIp: string): Promise<IPInfo> {
   };
 
   let openPorts: { port: number; service: string; open: boolean }[] = [];
-  if (shodanRes.status === "fulfilled" && shodanRes.value && shodanRes.value.status === 200) {
-    const sJson = asJson<{ ports?: number[] }>(shodanRes.value.data);
+  if (shodanSettled.status === "fulfilled" && shodanSettled.value && shodanSettled.value.status === 200) {
+    const sJson = asJson<{ ports?: number[] }>(shodanSettled.value.data);
     if (sJson && Array.isArray(sJson.ports)) {
       openPorts = sJson.ports.slice(0, 12).map((port) => ({
         port,
@@ -838,26 +849,35 @@ export async function nativeGetIPInfo(rawIp: string): Promise<IPInfo> {
   }
 
   return {
-    ip: pData?.ip || fData?.query || ip,
-    city: pData?.city || fData?.city || "",
-    region: pData?.region || fData?.regionName || "",
-    country_name: pData?.country_name || fData?.country || "",
-    country_code: pData?.country_code || fData?.countryCode || "",
+    ip: pData?.ip || fData?.query || offline?.ip || ip,
+    city: pData?.city || fData?.city || offline?.city || (!isPublic ? "JARINGAN LOKAL / PRIVAT" : ""),
+    region: pData?.region || fData?.regionName || offline?.region || "",
+    country_name:
+      pData?.country_name || fData?.country || offline?.country_name || (!isPublic ? "RFC1918 / Loopback" : ""),
+    country_code: pData?.country_code || fData?.countryCode || offline?.country_code || "",
     continent: fData?.continent || "",
-    latitude: pData?.latitude ?? fData?.lat ?? null,
-    longitude: pData?.longitude ?? fData?.lon ?? null,
-    org: pData?.org || fData?.org || fData?.isp || "",
-    isp: fData?.isp || pData?.org || "",
-    asn: pData?.asn || (fData?.as ? String(fData.as).split(" ")[0] : ""),
-    asname: fData?.asname || fData?.as || "",
-    timezone: pData?.timezone || fData?.timezone || "",
-    postal: pData?.postal || fData?.zip || "",
+    latitude: pData?.latitude ?? fData?.lat ?? offline?.latitude ?? null,
+    longitude: pData?.longitude ?? fData?.lon ?? offline?.longitude ?? null,
+    org: offline?.org || pData?.org || fData?.org || fData?.isp || (!isPublic ? "Private Network Space" : ""),
+    isp: offline?.isp || fData?.isp || pData?.org || "",
+    asn: offline?.asn || pData?.asn || (fData?.as ? String(fData.as).split(" ")[0] : ""),
+    asname: offline?.asname || fData?.asname || fData?.as || "",
+    timezone: offline?.timezone || pData?.timezone || fData?.timezone || "",
+    postal: offline?.postal || pData?.postal || fData?.zip || "",
     is_public: isPublic,
-    is_proxy: Boolean(fData?.proxy),
-    is_hosting: Boolean(fData?.hosting),
-    is_mobile: Boolean(fData?.mobile),
+    is_proxy: Boolean(offline?.is_proxy || fData?.proxy),
+    is_hosting: Boolean(offline?.is_hosting || fData?.hosting),
+    is_mobile: Boolean(offline?.is_mobile || fData?.mobile),
+    is_tor: Boolean(offline?.is_tor),
+    cloud_provider: offline?.cloud_provider || null,
+    geo_source:
+      offline && (pData || fData)
+        ? "MaxMind GeoLite2 + ASN Offline + Live Probe"
+        : offline
+        ? offline.geo_source
+        : "Live Geo API",
     reverse_dns: rdns,
-    blacklists: dnsblRes.status === "fulfilled" ? dnsblRes.value : [],
+    blacklists: dnsblSettled.status === "fulfilled" ? dnsblSettled.value : [],
     open_ports: openPorts
   };
 }
@@ -1033,7 +1053,29 @@ export async function nativeGetDomainIntel(rawDomain: string): Promise<DomainInt
   const secBody = secTxtRes.status === "fulfilled" && secTxtRes.value.status === 200 ? asText(secTxtRes.value.data) : "";
   const securityTxt = secBody.toLowerCase().includes("contact:") ? secBody.slice(0, 1000) : null;
 
-  return { domain, resolvedIp, ssl, http, subdomains, robotsDisallow, sitemaps, securityTxt };
+  const offlineIp = await lookupOfflineIpClient(resolvedIp).catch(() => null);
+
+  return {
+    domain,
+    resolvedIp,
+    resolvedIpInfo: offlineIp
+      ? {
+          country_code: offlineIp.country_code,
+          country_name: offlineIp.country_name,
+          city: offlineIp.city,
+          asn: offlineIp.asn,
+          org: offlineIp.org,
+          cloud_provider: offlineIp.cloud_provider,
+          is_tor: offlineIp.is_tor
+        }
+      : null,
+    ssl,
+    http,
+    subdomains,
+    robotsDisallow,
+    sitemaps,
+    securityTxt
+  };
 }
 
 // ==================== 4. EMAIL INTELLIGENCE ====================
@@ -1380,35 +1422,50 @@ export async function nativeGetNikRegion(prov: string, city: string, dist: strin
   let provName: string | null = null;
   let cityName: string | null = null;
   let distName: string | null = null;
+  let villages: string[] = [];
   let source = "fallback";
 
-  try {
-    const [pRes, rRes, dRes] = await Promise.allSettled([
-      nativeRequest({ url: "https://wilayah.id/api/provinces.json", method: "GET" }),
-      nativeRequest({ url: `https://wilayah.id/api/regencies/${prov}.json`, method: "GET" }),
-      nativeRequest({ url: `https://wilayah.id/api/districts/${kemendagriCity}.json`, method: "GET" })
-    ]);
+  // 0. Instant Offline Kemendagri Database Lookup
+  const offlineWilayah = await loadKemendagriDataset().catch(() => null);
+  if (offlineWilayah) {
+    if (offlineWilayah.p?.[prov]) provName = offlineWilayah.p[prov];
+    if (offlineWilayah.r?.[kemendagriCity]) cityName = offlineWilayah.r[kemendagriCity];
+    if (offlineWilayah.d?.[kemendagriDist]) {
+      distName = offlineWilayah.d[kemendagriDist];
+      villages = offlineWilayah.v?.[kemendagriDist] || [];
+      source = "kemendagri-offline";
+    }
+  }
 
-    if (pRes.status === "fulfilled" && pRes.value.status === 200) {
-      const list = asJson<{ data?: any[] }>(pRes.value.data)?.data;
-      const found = Array.isArray(list) ? list.find((p) => p.code === prov) : null;
-      if (found?.name) provName = found.name;
-    }
-    if (rRes.status === "fulfilled" && rRes.value.status === 200) {
-      const list = asJson<{ data?: any[] }>(rRes.value.data)?.data;
-      const found = Array.isArray(list) ? list.find((r) => r.code === kemendagriCity) : null;
-      if (found?.name) cityName = found.name;
-    }
-    if (dRes.status === "fulfilled" && dRes.value.status === 200) {
-      const list = asJson<{ data?: any[] }>(dRes.value.data)?.data;
-      const found = Array.isArray(list) ? list.find((d) => d.code === kemendagriDist) : null;
-      if (found?.name) {
-        distName = found.name;
-        source = "kemendagri";
+  if (!provName || !cityName || !distName) {
+    try {
+      const [pRes, rRes, dRes] = await Promise.allSettled([
+        nativeRequest({ url: "https://wilayah.id/api/provinces.json", method: "GET" }),
+        nativeRequest({ url: `https://wilayah.id/api/regencies/${prov}.json`, method: "GET" }),
+        nativeRequest({ url: `https://wilayah.id/api/districts/${kemendagriCity}.json`, method: "GET" })
+      ]);
+
+      if (!provName && pRes.status === "fulfilled" && pRes.value.status === 200) {
+        const list = asJson<{ data?: any[] }>(pRes.value.data)?.data;
+        const found = Array.isArray(list) ? list.find((p) => p.code === prov) : null;
+        if (found?.name) provName = found.name;
       }
+      if (!cityName && rRes.status === "fulfilled" && rRes.value.status === 200) {
+        const list = asJson<{ data?: any[] }>(rRes.value.data)?.data;
+        const found = Array.isArray(list) ? list.find((r) => r.code === kemendagriCity) : null;
+        if (found?.name) cityName = found.name;
+      }
+      if (!distName && dRes.status === "fulfilled" && dRes.value.status === 200) {
+        const list = asJson<{ data?: any[] }>(dRes.value.data)?.data;
+        const found = Array.isArray(list) ? list.find((d) => d.code === kemendagriDist) : null;
+        if (found?.name) {
+          distName = found.name;
+          source = "kemendagri";
+        }
+      }
+    } catch {
+      // fallback below
     }
-  } catch {
-    // fallback below
   }
 
   if (!cityName || !distName) {
@@ -1431,7 +1488,7 @@ export async function nativeGetNikRegion(prov: string, city: string, dist: strin
             list[parseInt(dist, 10) - 1];
           if (found?.name) {
             distName = found.name;
-            source = source === "kemendagri" ? "kemendagri" : "emsifa";
+            source = source === "kemendagri" || source === "kemendagri-offline" ? source : "emsifa";
           }
         }
       }
@@ -1440,7 +1497,7 @@ export async function nativeGetNikRegion(prov: string, city: string, dist: strin
     }
   }
 
-  return { provCode: prov, cityCode: city, distCode: dist, provName, cityName, distName, source };
+  return { provCode: prov, cityCode: city, distCode: dist, provName, cityName, distName, villages, source };
 }
 
 // ==================== 8. URL & PHISHING INSPECTOR ====================

@@ -123,6 +123,37 @@ export default function NetworkTools() {
             </button>
           </div>
 
+          {domainIntel?.resolvedIp && (
+            <div className="flex flex-wrap items-center gap-2 bg-black/50 border border-cyber-border px-4 py-3 font-mono text-[11px] uppercase tabular-nums">
+              <span className="text-gray-400">IP_SERVER:</span>
+              <span className="text-white font-bold">{domainIntel.resolvedIp}</span>
+              {domainIntel.resolvedIpInfo?.asn && (
+                <span className="px-2 py-0.5 border border-cyber-border text-gray-200">
+                  {domainIntel.resolvedIpInfo.asn}
+                </span>
+              )}
+              {domainIntel.resolvedIpInfo?.org && (
+                <span className="text-gray-300 truncate max-w-xs">{domainIntel.resolvedIpInfo.org}</span>
+              )}
+              {domainIntel.resolvedIpInfo?.country_name && (
+                <span className="px-2 py-0.5 border border-cyber-border text-cyan-300">
+                  {domainIntel.resolvedIpInfo.city ? `${domainIntel.resolvedIpInfo.city}, ` : ""}
+                  {domainIntel.resolvedIpInfo.country_name}
+                </span>
+              )}
+              {domainIntel.resolvedIpInfo?.cloud_provider && (
+                <span className="px-2 py-0.5 border border-cyan-500/50 bg-cyan-500/10 text-cyan-300">
+                  {domainIntel.resolvedIpInfo.cloud_provider}
+                </span>
+              )}
+              {domainIntel.resolvedIpInfo?.is_tor && (
+                <span className="px-2 py-0.5 border border-red-500 bg-red-500/15 text-red-400 font-bold">
+                  TOR EXIT
+                </span>
+              )}
+            </div>
+          )}
+
           {subTab === "dns_whois" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="tactical-card space-y-5">

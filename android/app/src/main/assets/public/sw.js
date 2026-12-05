@@ -81,12 +81,12 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "1872c500de691dce40960bb85481de07"
   }, {
     "url": "index.html",
-    "revision": "8181fb99b1b333f8b8793df99564e7e5"
+    "revision": "34a5fcd6f5fb157d761a16add29ba558"
   }, {
-    "url": "assets/index-CRgXO9Ae.js",
+    "url": "assets/index-CZti7beu.js",
     "revision": null
   }, {
-    "url": "assets/index-B1qpIxL2.css",
+    "url": "assets/index-BhPAA74C.css",
     "revision": null
   }, {
     "url": "manifest.webmanifest",
