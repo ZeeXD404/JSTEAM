@@ -277,6 +277,53 @@ export function extractPivotsFromText(
   };
 }
 
+function escapeRegexShared(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function buildStrictScopeRegex(target: string): RegExp | null {
+  const normalized = target.trim().replace(/^@+/, "").replace(/\s+/g, " ");
+  if (!normalized) return null;
+
+  if (/\s/.test(normalized)) {
+    const tokens = normalized
+      .toLowerCase()
+      .split(/\s+/)
+      .map((t) => t.replace(/[^a-z0-9]/g, ""))
+      .filter(Boolean);
+    if (tokens.length === 0) return null;
+    if (tokens.length === 1) {
+      return new RegExp(`(?<![a-z0-9])${escapeRegexShared(tokens[0])}(?![a-z0-9])`, "i");
+    }
+    const sepPattern = tokens.map(escapeRegexShared).join("[\\s._-]+");
+    const joinedPattern = tokens.map(escapeRegexShared).join("");
+    return new RegExp(`(?<![a-z0-9])(?:${sepPattern}|${joinedPattern})(?![a-z0-9])`, "i");
+  }
+
+  const clean = normalized.toLowerCase();
+  const alnumTokens = clean.split(/[._-]+/).filter(Boolean);
+  if (alnumTokens.length >= 2) {
+    const sepPattern = alnumTokens.map(escapeRegexShared).join("[\\s._-]*");
+    return new RegExp(`(?<![a-z0-9])(?:${escapeRegexShared(clean)}|${sepPattern})(?![a-z0-9])`, "i");
+  }
+  return new RegExp(`(?<![a-z0-9])${escapeRegexShared(clean)}(?![a-z0-9])`, "i");
+}
+
+export function matchesStrictTargetScope(text: string | undefined | null, target: string): boolean {
+  if (!text) return false;
+  const rx = buildStrictScopeRegex(target);
+  if (!rx) return false;
+  return rx.test(text);
+}
+
+export function findStrictScopeMatchIndex(text: string | undefined | null, target: string): number {
+  if (!text) return -1;
+  const rx = buildStrictScopeRegex(target);
+  if (!rx) return -1;
+  const m = rx.exec(text);
+  return m ? m.index : -1;
+}
+
 export function buildAdvancedHandlePlan(rawInput: string, mode: "standard" | "deep" = "standard"): HandlePlan {
   const normalized = rawInput.trim().replace(/\s+/g, " ");
   const hasSpaces = /\s/.test(normalized);
@@ -289,14 +336,19 @@ export function buildAdvancedHandlePlan(rawInput: string, mode: "standard" | "de
     const safeSub = lower.replace(/[^a-z0-9-]/g, "");
     const safeAlnum = lower.replace(/[^a-z0-9]/g, "");
 
-    if (mode === "deep") {
+    if (mode === "deep" && /[._-]/.test(clean)) {
+      const parts = lower.split(/[._-]+/).filter(Boolean);
+      const joined = parts.join("");
+      const dotted = parts.join(".");
+      const underscored = parts.join("_");
+      const dashed = parts.join("-");
       return {
         hasSpaces: false,
         fullName: clean,
-        generalHandles: dedupe([clean, `${lower}_`, `${lower}.id`, `_${lower}`, `${lower}official`]),
-        noDotHandles: dedupe([safeNoDot || clean, `${safeNoDot}_`, `_${safeNoDot}`, `${safeNoDot}id`, `${safeNoDot}official`]),
-        subdomainHandles: dedupe([safeSub, `${safeSub}-id`, `${safeSub}dev`]),
-        alnumHandles: dedupe([safeAlnum, `${safeAlnum}id`])
+        generalHandles: dedupe([clean, joined, dotted, underscored, dashed]),
+        noDotHandles: dedupe([safeNoDot || clean, joined, underscored, dashed]),
+        subdomainHandles: dedupe([safeSub, joined, dashed]),
+        alnumHandles: dedupe([safeAlnum, joined])
       };
     }
 
@@ -327,35 +379,29 @@ export function buildAdvancedHandlePlan(rawInput: string, mode: "standard" | "de
     };
   }
 
-  const first = tokens[0];
-  const last = tokens[tokens.length - 1];
   const joined = tokens.join("");
   const dotted = tokens.join(".");
   const underscored = tokens.join("_");
   const dashed = tokens.join("-");
-  const firstInitialLast = tokens.length >= 2 ? `${first[0]}${last}` : joined;
-  const firstDotInitialLast = tokens.length >= 2 ? `${first[0]}.${last}` : dotted;
-  const firstLastInitial = tokens.length >= 2 ? `${first}${last[0]}` : joined;
-  const reversedJoined = tokens.length >= 2 ? `${last}${first}` : joined;
 
   if (mode === "deep") {
     return {
       hasSpaces: true,
       fullName: normalized,
-      generalHandles: dedupe([joined, dotted, underscored, dashed, firstInitialLast, firstDotInitialLast]),
-      noDotHandles: dedupe([joined, underscored, dashed, firstInitialLast, firstLastInitial, reversedJoined]),
-      subdomainHandles: dedupe([joined, dashed, firstInitialLast]),
-      alnumHandles: dedupe([joined, firstInitialLast, firstLastInitial])
+      generalHandles: dedupe([joined, dotted, underscored, dashed]),
+      noDotHandles: dedupe([joined, underscored, dashed]),
+      subdomainHandles: dedupe([joined, dashed]),
+      alnumHandles: dedupe([joined])
     };
   }
 
   return {
     hasSpaces: true,
     fullName: normalized,
-    generalHandles: dedupe([joined, dotted, underscored, firstInitialLast]),
-    noDotHandles: dedupe([joined, underscored, dashed, firstInitialLast]),
+    generalHandles: dedupe([joined, dotted, underscored]),
+    noDotHandles: dedupe([joined, underscored, dashed]),
     subdomainHandles: dedupe([joined, dashed]),
-    alnumHandles: dedupe([joined, firstInitialLast])
+    alnumHandles: dedupe([joined])
   };
 }
 
@@ -364,13 +410,17 @@ function isWafOrChallenge(status: number, lowerBody: string, finalUrl: string): 
   if (status === 401 || status === 403 || status === 429 || status === 503 || status === 999) {
     return true;
   }
+  if (status === 202 && lowerBody.trim().length < 500) {
+    return true;
+  }
   if (
     lowerUrl.includes("login") ||
     lowerUrl.includes("authwall") ||
     lowerUrl.includes("signin") ||
     lowerUrl.includes("checkpoint") ||
     lowerUrl.includes("challenge") ||
-    lowerUrl.includes("consent.youtube.com")
+    lowerUrl.includes("consent.youtube.com") ||
+    lowerUrl.includes("_____tmd_____/punish")
   ) {
     return true;
   }
@@ -387,7 +437,10 @@ function isWafOrChallenge(status: number, lowerBody: string, finalUrl: string): 
     lowerBody.includes("log into facebook") ||
     lowerBody.includes("you must log in to continue") ||
     lowerBody.includes("masuk ke facebook") ||
-    lowerBody.includes("g-recaptcha")
+    lowerBody.includes("g-recaptcha") ||
+    lowerBody.includes("_____tmd_____/punish") ||
+    lowerBody.includes("x5referer") ||
+    lowerBody.includes("aws-waf")
   ) {
     return true;
   }
@@ -1282,6 +1335,8 @@ export const USERNAME_CATALOG: CalibratedSiteDef[] = [
 
   // ==================== EXTENDED CALIBRATED CATALOG (80+ ADDITIONAL SITES) ====================
   makeMarkerSite({ name: "Threads", category: "Social", handleGroup: "general", ownHost: "threads.net", priority: "core", buildUrl: (e) => `https://www.threads.net/@${e}`, requireHandleInBodyOrUrl: true, notFoundPhrases: ["sorry, this page isn't available", "page not found"] }),
+  makeMarkerSite({ name: "SnackVideo", category: "Social", handleGroup: "general", ownHost: "snackvideo.com", priority: "core", buildUrl: (e) => `https://www.snackvideo.com/@${e}`, genericTitles: ["make everyone shine"], positiveMarkers: ["snackvideo"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["user not found"] }),
+  makeMarkerSite({ name: "Likee", category: "Social", handleGroup: "general", ownHost: "likee.video", buildUrl: (e) => `https://likee.video/@${e}`, genericTitles: ["likee - short video community"], positiveMarkers: ["likee"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["user not found"] }),
   makeMarkerSite({ name: "Snapchat", category: "Social", handleGroup: "general", ownHost: "snapchat.com", buildUrl: (e) => `https://www.snapchat.com/add/${e}`, positiveMarkers: ["snapcode", "add me on snapchat", "bitmoji"], notFoundPhrases: ["sorry, we couldn't find"] }),
   makeMarkerSite({ name: "Tumblr", category: "Social", handleGroup: "subdomain", ownHost: "tumblr.com", buildUrl: (e) => `https://${e}.tumblr.com/`, notFoundPhrases: ["there's nothing here", "whatever you were looking for doesn't currently exist"], requireHandleInBodyOrUrl: true }),
   makeMarkerSite({ name: "VK", category: "Social", handleGroup: "noDot", ownHost: "vk.com", buildUrl: (e) => `https://vk.com/${e}`, notFoundPhrases: ["page not found", "404 not found"], requireHandleInBodyOrUrl: true }),
@@ -1328,6 +1383,9 @@ export const USERNAME_CATALOG: CalibratedSiteDef[] = [
     }
   },
   makeMarkerSite({ name: "Kaskus", category: "Community", handleGroup: "noDot", ownHost: "kaskus.co.id", priority: "core", buildUrl: (e) => `https://www.kaskus.co.id/profile/${e}`, genericTitles: ["berbagi hobi, berkomunitas", "kaskus - forum"], positiveMarkers: ["profile_id", "kaskuser", "cendol"], notFoundPhrases: ["halaman tidak ditemukan", "not found", "berbagi hobi, berkomunitas"] }),
+  makeMarkerSite({ name: "Kumparan", category: "Community", handleGroup: "noDot", ownHost: "kumparan.com", priority: "core", buildUrl: (e) => `https://kumparan.com/${e}`, positiveMarkers: ["kumparan"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404", "halaman tidak ditemukan"] }),
+  makeMarkerSite({ name: "Kompasiana", category: "Community", handleGroup: "noDot", ownHost: "kompasiana.com", priority: "core", buildUrl: (e) => `https://www.kompasiana.com/${e}`, positiveMarkers: ["kompasiana"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["halaman tidak ditemukan", "404"] }),
+  makeMarkerSite({ name: "Vidio", category: "Media", handleGroup: "noDot", ownHost: "vidio.com", priority: "core", buildUrl: (e) => `https://www.vidio.com/@${e}`, positiveMarkers: ["vidio"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404", "halaman tidak ditemukan"] }),
   makeMarkerSite({ name: "MyAnimeList", category: "Community", handleGroup: "noDot", ownHost: "myanimelist.net", buildUrl: (e) => `https://myanimelist.net/profile/${e}`, positiveMarkers: ["anime list", "statistics"], notFoundPhrases: ["404 not found", "invalid profile"] }),
   makeMarkerSite({ name: "BoardGameGeek", category: "Community", handleGroup: "noDot", ownHost: "boardgamegeek.com", buildUrl: (e) => `https://boardgamegeek.com/user/${e}`, positiveMarkers: ["boardgamegeek"], notFoundPhrases: ["user not found"] }),
   makeMarkerSite({ name: "Roblox", category: "Media", handleGroup: "noDot", ownHost: "roblox.com", buildUrl: (e) => `https://www.roblox.com/user.aspx?username=${e}`, positiveMarkers: ["roblox"], notFoundPhrases: ["page cannot be found", "user not found"] }),
@@ -1418,6 +1476,16 @@ export const USERNAME_CATALOG: CalibratedSiteDef[] = [
   makeMarkerSite({ name: "Tokopedia", category: "Commerce", handleGroup: "noDot", ownHost: "tokopedia.com", priority: "core", buildUrl: (e) => `https://www.tokopedia.com/${e}`, requireHandleInBodyOrUrl: true, notFoundPhrases: ["halaman tidak ditemukan", "waduh, tujuanmu nggak ada"] }),
   makeMarkerSite({ name: "Bukalapak", category: "Commerce", handleGroup: "noDot", ownHost: "bukalapak.com", buildUrl: (e) => `https://www.bukalapak.com/u/${e}`, requireHandleInBodyOrUrl: true, notFoundPhrases: ["halaman tidak ditemukan", "pelapak tidak ditemukan"] }),
   makeMarkerSite({ name: "Shopee ID", category: "Commerce", handleGroup: "noDot", ownHost: "shopee.co.id", priority: "core", buildUrl: (e) => `https://shopee.co.id/${e}`, requireHandleInBodyOrUrl: true, notFoundPhrases: ["toko tidak ditemukan", "page not found"] }),
+  makeMarkerSite({ name: "Lazada ID", category: "Commerce", handleGroup: "noDot", ownHost: "lazada.co.id", buildUrl: (e) => `https://www.lazada.co.id/shop/${e}`, positiveMarkers: ["lazada"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["halaman tidak ditemukan", "toko tidak ditemukan", "page not found"] }),
+  makeMarkerSite({ name: "Blibli", category: "Commerce", handleGroup: "noDot", ownHost: "blibli.com", buildUrl: (e) => `https://www.blibli.com/merchant/${e}`, positiveMarkers: ["blibli"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["halaman tidak ditemukan", "404"] }),
+  makeMarkerSite({ name: "Carousell ID", category: "Commerce", handleGroup: "noDot", ownHost: "id.carousell.com", priority: "core", buildUrl: (e) => `https://id.carousell.com/u/${e}/`, positiveMarkers: ["carousell"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["page not found", "halaman tidak ditemukan", "404"] }),
+  makeMarkerSite({ name: "Itemku", category: "Commerce", handleGroup: "noDot", ownHost: "itemku.com", buildUrl: (e) => `https://itemku.com/t/${e}`, positiveMarkers: ["itemku"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["toko tidak ditemukan", "404"] }),
+  makeMarkerSite({ name: "Fastwork ID", category: "Commerce", handleGroup: "noDot", ownHost: "fastwork.id", buildUrl: (e) => `https://fastwork.id/user/${e}`, positiveMarkers: ["fastwork"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404", "page not found"] }),
+  makeMarkerSite({ name: "Sribu", category: "Commerce", handleGroup: "noDot", ownHost: "sribu.com", buildUrl: (e) => `https://www.sribu.com/id/users/${e}`, positiveMarkers: ["sribu"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404", "tidak ditemukan"] }),
+  makeMarkerSite({ name: "KaryaKarsa", category: "Commerce", handleGroup: "noDot", ownHost: "karyakarsa.com", priority: "core", buildUrl: (e) => `https://karyakarsa.com/${e}`, genericTitles: ["404 not found"], positiveMarkers: ["karyakarsa"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404 not found", "halaman tidak ditemukan"] }),
+  makeMarkerSite({ name: "Lynk.id", category: "Commerce", handleGroup: "noDot", ownHost: "lynk.id", priority: "core", buildUrl: (e) => `https://lynk.id/${e}`, genericTitles: ["not found | lynk"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["not found | lynk", "page not found"] }),
+  makeMarkerSite({ name: "S.id", category: "Commerce", handleGroup: "noDot", ownHost: "s.id", priority: "core", buildUrl: (e) => `https://s.id/${e}`, positiveMarkers: ["s.id"], requireHandleInBodyOrUrl: true, notFoundPhrases: ["404", "page not found", "halaman tidak ditemukan"] }),
+  makeMarkerSite({ name: "Milkshake", category: "Commerce", handleGroup: "noDot", ownHost: "msha.ke", buildUrl: (e) => `https://msha.ke/${e}`, requireHandleInBodyOrUrl: true, notFoundPhrases: ["page not found", "404"] }),
   makeMarkerSite({ name: "Saweria", category: "Commerce", handleGroup: "noDot", ownHost: "saweria.co", priority: "core", buildUrl: (e) => `https://saweria.co/${e}`, positiveMarkers: ["saweria"], notFoundPhrases: ["user not found", "tidak ditemukan"] }),
   makeMarkerSite({ name: "Trakteer", category: "Commerce", handleGroup: "noDot", ownHost: "trakteer.id", priority: "core", buildUrl: (e) => `https://trakteer.id/${e}`, positiveMarkers: ["trakteer"], notFoundPhrases: ["halaman tidak ditemukan", "404"] }),
   makeMarkerSite({ name: "Itch.io", category: "Commerce", handleGroup: "subdomain", ownHost: "itch.io", buildUrl: (e) => `https://${e}.itch.io/`, positiveMarkers: ["itch.io"], notFoundPhrases: ["404", "couldn't find that page"] }),

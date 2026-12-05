@@ -491,3 +491,48 @@ export interface SockPuppetPersona {
   createdAt: string;
 }
 
+export interface DiscoveredPdfDoc {
+  title: string;
+  url: string;
+  source: string;
+  sizeBytes?: number;
+  pageCount?: number;
+  author?: string;
+  creator?: string;
+  producer?: string;
+  creationDate?: string;
+  emails: string[];
+  phones: string[];
+  handles: string[];
+  textPreview?: string;
+  verifiedPdf: boolean;
+}
+
+export interface WebDossierHit {
+  title: string;
+  url: string;
+  source: string;
+  type: "web" | "pdf" | "profile";
+  snippet?: string;
+  publishedAt?: string;
+  crawled: boolean;
+  emails: string[];
+  phones: string[];
+  handles: string[];
+  pdfLinks: string[];
+}
+
+export interface WebDossierResult {
+  target: string;
+  hits: WebDossierHit[];
+  discoveredPdfs: DiscoveredPdfDoc[];
+  extractedIntel: {
+    emails: string[];
+    phones: string[];
+    handles: string[];
+    domains: string[];
+  };
+  sourcesQueried: { name: string; count: number; status: "ok" | "error" }[];
+}
+
+

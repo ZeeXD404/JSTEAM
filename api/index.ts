@@ -7,6 +7,7 @@ import tls from "tls";
 import cors from "cors";
 import { promisify } from "util";
 import crypto from "crypto";
+import zlib from "zlib";
 
 import {
   scanUsernameSites,
@@ -21,6 +22,7 @@ import {
   buildBrowserJsonHeaders,
   buildPlatformApiHeaders
 } from "../src/shared/httpStealth";
+import { runWebDossierEngine, isSafePublicHttpUrl } from "../src/shared/webDossier";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -1771,6 +1773,133 @@ app.post("/api/osint/burner-mail/burn", async (req, res) => {
     res.json({ burned: true });
   } catch {
     res.status(502).json({ error: "Gagal menghapus akun burner dari server email." });
+  }
+});
+
+// Web & PDF Deep Dossier Crawler
+app.post("/api/osint/web-dossier", async (req, res) => {
+  const target = typeof req.body?.target === "string" ? req.body.target.trim() : "";
+  if (!target) {
+    return res.status(400).json({ error: "Target is required" });
+  }
+  const rawProfiles = Array.isArray(req.body?.profileUrls) ? req.body.profileUrls : [];
+  const profileUrls = rawProfiles
+    .filter(
+      (p: any): p is { name: string; url: string } =>
+        Boolean(p && typeof p.name === "string" && typeof p.url === "string" && isSafePublicHttpUrl(p.url))
+    )
+    .slice(0, 10);
+
+  try {
+    const result = await runWebDossierEngine(
+      target,
+      {
+        fetchText: async (url, opts) => {
+          if (!isSafePublicHttpUrl(url)) return null;
+          try {
+            const resp = await axios.get(url, {
+              timeout: opts?.timeoutMs ?? 6000,
+              maxRedirects: 4,
+              responseType: "text",
+              transformResponse: [(d) => (typeof d === "string" ? d : String(d ?? ""))],
+              validateStatus: () => true,
+              headers: opts?.headers || {}
+            });
+            const finalUrl =
+              (resp.request?.res?.responseUrl as string) ||
+              (typeof resp.config?.url === "string" ? resp.config.url : url);
+            return {
+              status: resp.status,
+              finalUrl,
+              text: typeof resp.data === "string" ? resp.data.slice(0, 350_000) : "",
+              contentType: String(resp.headers?.["content-type"] || "")
+            };
+          } catch {
+            return null;
+          }
+        },
+        fetchBinary: async (url, opts) => {
+          if (!isSafePublicHttpUrl(url)) return null;
+          try {
+            const resp = await axios.get(url, {
+              timeout: opts?.timeoutMs ?? 8000,
+              maxRedirects: 4,
+              maxContentLength: opts?.maxBytes ?? 3 * 1024 * 1024,
+              responseType: "arraybuffer",
+              validateStatus: () => true,
+              headers: opts?.headers || {}
+            });
+            const finalUrl =
+              (resp.request?.res?.responseUrl as string) ||
+              (typeof resp.config?.url === "string" ? resp.config.url : url);
+            return {
+              status: resp.status,
+              finalUrl,
+              data: new Uint8Array(resp.data),
+              contentType: String(resp.headers?.["content-type"] || "")
+            };
+          } catch {
+            return null;
+          }
+        },
+        inflate: async (compressed) => {
+          try {
+            const out = zlib.inflateSync(compressed);
+            return new Uint8Array(out);
+          } catch {
+            try {
+              const outRaw = zlib.inflateRawSync(compressed);
+              return new Uint8Array(outRaw);
+            } catch {
+              return null;
+            }
+          }
+        }
+      },
+      { profileUrls }
+    );
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "WEB_DOSSIER_FAILED" });
+  }
+});
+
+// Safe CORS-free PDF Download Proxy
+app.get("/api/osint/download-pdf", async (req, res) => {
+  const url = typeof req.query?.url === "string" ? req.query.url.trim() : "";
+  const rawName = typeof req.query?.name === "string" ? req.query.name.trim() : "dokumen.pdf";
+  if (!url || !isSafePublicHttpUrl(url)) {
+    return res.status(400).json({ error: "INVALID_PDF_URL" });
+  }
+
+  try {
+    const parsed = new URL(url);
+    const publicIp = await resolvePublicDomain(parsed.hostname);
+    if (!publicIp || isPrivateOrReservedIp(publicIp)) {
+      return res.status(403).json({ error: "BLOCKED_PRIVATE_HOST" });
+    }
+
+    const resp = await axios.get(url, {
+      timeout: 15000,
+      maxRedirects: 5,
+      maxContentLength: 15 * 1024 * 1024,
+      responseType: "arraybuffer",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/133.0.0.0 Safari/537.36",
+        Accept: "application/pdf,*/*"
+      }
+    });
+
+    const buf = Buffer.from(resp.data);
+    const safeFilename =
+      rawName.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "dokumen";
+    const finalFilename = safeFilename.toLowerCase().endsWith(".pdf") ? safeFilename : `${safeFilename}.pdf`;
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${finalFilename}"`);
+    res.send(buf);
+  } catch {
+    res.status(502).json({ error: "PDF_DOWNLOAD_FAILED" });
   }
 });
 

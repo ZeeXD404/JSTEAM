@@ -18,7 +18,8 @@ import {
   BurnerProvider,
   BurnerMailboxSession,
   BurnerMessageSummary,
-  BurnerMessageDetail
+  BurnerMessageDetail,
+  WebDossierResult
 } from "../types";
 import {
   nativeScanUsername,
@@ -37,7 +38,9 @@ import {
   nativeCreateBurnerMailbox,
   nativeFetchBurnerMessages,
   nativeFetchBurnerMessageDetail,
-  nativeBurnMailbox
+  nativeBurnMailbox,
+  nativeScanWebDossier,
+  nativeFetchPdfBytes
 } from "./nativeOsint";
 
 export const getApiBaseUrl = () => "";
@@ -59,6 +62,52 @@ export const scanUsername = async (
     { timeout: 45000 }
   );
   return response.data;
+};
+
+export const scanWebDossier = async (
+  target: string,
+  profileUrls?: { name: string; url: string }[]
+): Promise<WebDossierResult> => {
+  if (Capacitor.isNativePlatform()) {
+    return nativeScanWebDossier(target, profileUrls);
+  }
+  const response = await axios.post(
+    `${getApiBaseUrl()}/api/osint/web-dossier`,
+    { target, profileUrls },
+    { timeout: 35000 }
+  );
+  return response.data;
+};
+
+export const downloadPdfDocument = async (url: string, title: string): Promise<void> => {
+  const safeBase =
+    title
+      .replace(/[^a-zA-Z0-9._-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 75) || "dokumen";
+  const filename = safeBase.toLowerCase().endsWith(".pdf") ? safeBase : `${safeBase}.pdf`;
+
+  if (Capacitor.isNativePlatform()) {
+    const bytes = await nativeFetchPdfBytes(url);
+    const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objUrl);
+    return;
+  }
+
+  const proxyUrl = `${getApiBaseUrl()}/api/osint/download-pdf?url=${encodeURIComponent(url)}&name=${encodeURIComponent(filename)}`;
+  const link = document.createElement("a");
+  link.href = proxyUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 };
 
 export const getIPInfo = async (ip: string): Promise<IPInfo> => {

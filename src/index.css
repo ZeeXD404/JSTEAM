@@ -45,20 +45,65 @@
 
 @layer components {
   .tactical-card {
-    @apply bg-cyber-card/85 backdrop-blur-md border border-cyber-border rounded-sm p-5 sm:p-6 transition-colors duration-300 relative overflow-hidden shadow-[0_16px_40px_rgba(0,0,0,0.45)];
+    @apply bg-cyber-card/90 backdrop-blur-md border border-cyber-border rounded-sm p-5 sm:p-6 transition-all duration-500 relative overflow-hidden;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 36px -6px rgba(239, 68, 68, 0.16);
   }
 
+  /* Diffused volumetric red ambient backlight */
+  .tactical-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: radial-gradient(ellipse 90% 60% at 50% -10%, rgba(239, 68, 68, 0.22), transparent 70%),
+                radial-gradient(ellipse 70% 50% at 100% 100%, rgba(239, 68, 68, 0.12), transparent 60%);
+    opacity: 0.65;
+    z-index: 0;
+    animation: tactical-ambient-breathe 4.5s ease-in-out infinite alternate;
+    transition: opacity 0.4s ease, filter 0.4s ease;
+  }
+
+  /* Subtle inner light reflection */
   .tactical-card::after {
     content: '';
-    @apply absolute inset-0 bg-gradient-to-br from-cyber-red/5 to-transparent pointer-events-none opacity-0 transition-opacity duration-300;
+    @apply absolute inset-0 bg-gradient-to-br from-cyber-red/10 via-transparent to-transparent pointer-events-none opacity-0 transition-opacity duration-500;
+    z-index: 0;
+  }
+
+  /* Ensure card contents sit above the diffuse ambient light layer */
+  .tactical-card > * {
+    position: relative;
+    z-index: 1;
   }
 
   .tactical-card:hover {
-    @apply border-cyber-red/50;
+    border-color: rgba(239, 68, 68, 0.55);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.8), 0 0 50px -4px rgba(239, 68, 68, 0.32);
   }
   
+  .tactical-card:hover::before {
+    opacity: 1;
+    filter: drop-shadow(0 0 18px rgba(239, 68, 68, 0.4));
+  }
+
   .tactical-card:hover::after {
     @apply opacity-100;
+  }
+
+  /* Extra ambient red aura for focal cards / search forms */
+  .tactical-light-aura {
+    position: relative;
+  }
+  .tactical-light-aura::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    background: radial-gradient(circle, rgba(239, 68, 68, 0.25) 0%, transparent 75%);
+    filter: blur(14px);
+    pointer-events: none;
+    z-index: 0;
+    animation: tactical-ambient-breathe 5s ease-in-out infinite alternate;
   }
 
   .tactical-input {
@@ -92,3 +137,19 @@
     scrollbar-width: none;
   }
 }
+
+@keyframes tactical-ambient-breathe {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.005);
+  }
+  100% {
+    opacity: 0.45;
+    transform: scale(0.99);
+  }
+}
+

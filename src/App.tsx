@@ -25,8 +25,12 @@ import {
   Wallet,
   ShieldAlert,
   UserCheck,
-  VenetianMask
+  VenetianMask,
+  Volume2,
+  VolumeX,
+  QrCode
 } from 'lucide-react';
+import { tacticalAudio } from './utils/tacticalAudio';
 import UsernameSearch from './components/UsernameSearch';
 import IPSearch from './components/IPSearch';
 import NetworkTools from './components/NetworkTools';
@@ -44,6 +48,7 @@ import LeakChecker from './components/LeakChecker';
 import About from './components/About';
 import Developer from './components/Developer';
 import SockPuppetLab from './components/SockPuppetLab';
+import QrisTracer from './components/QrisTracer';
 import { cn } from './lib/utils';
 
 type Tab =
@@ -52,6 +57,7 @@ type Tab =
   | 'email'
   | 'phone'
   | 'url'
+  | 'qris'
   | 'crypto'
   | 'leak'
   | 'ip'
@@ -70,13 +76,21 @@ export default function App() {
   const [mountedTabs, setMountedTabs] = useState<Tab[]>(['username']);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [booting, setBooting] = useState(true);
+  const [bootReady, setBootReady] = useState(false);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
 
   useEffect(() => {
     setMountedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
   }, [activeTab]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setBooting(false), 1600);
+    const unsubscribe = tacticalAudio.subscribe((playing) => {
+      setIsAudioPlaying(playing);
+    });
+
+    const timer = setTimeout(() => {
+      setBootReady(true);
+    }, 1200);
 
     const handleBeforeUnload = () => {
       localStorage.clear();
@@ -86,30 +100,63 @@ export default function App() {
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
       clearTimeout(timer);
+      unsubscribe();
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, []);
 
   if (booting) {
     return (
-      <div className="fixed inset-0 bg-cyber-bg flex flex-col items-center justify-center space-y-4 z-50">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="text-cyber-red"
-        >
-          <Cpu className="size-16 animate-pulse" />
-        </motion.div>
-        <div className="font-mono text-cyber-red text-sm flex flex-col items-center">
-          <p className="animate-pulse tracking-[0.35em]">INISIASI_PROTOKOL_GARUDA...</p>
-          <div className="w-64 h-[2px] bg-cyber-border mt-6 overflow-hidden">
+      <div className="fixed inset-0 bg-cyber-bg flex flex-col items-center justify-center p-6 z-50">
+        <div className="relative mb-6">
+          <div className="absolute -inset-6 bg-cyber-red/20 rounded-full blur-2xl animate-pulse" />
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="text-cyber-red relative"
+          >
+            <Cpu className="size-16 animate-pulse" />
+          </motion.div>
+        </div>
+
+        <div className="font-mono text-cyber-red text-sm flex flex-col items-center max-w-md w-full text-center">
+          <p className="animate-pulse tracking-[0.35em] font-bold text-xs sm:text-sm">
+            INISIASI_PROTOKOL_GARUDA...
+          </p>
+          <div className="w-64 h-[2px] bg-cyber-border my-6 overflow-hidden relative">
             <motion.div
-              className="h-full bg-cyber-red"
+              className="h-full bg-cyber-red shadow-[0_0_12px_#ef4444]"
               initial={{ width: 0 }}
               animate={{ width: '100%' }}
-              transition={{ duration: 1.5, ease: 'easeInOut' }}
+              transition={{ duration: 1.2, ease: 'easeInOut' }}
             />
           </div>
+
+          <AnimatePresence>
+            {bootReady ? (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3 }}
+                className="flex items-center justify-center w-full"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    tacticalAudio.start();
+                    setBooting(false);
+                  }}
+                  className="w-full sm:w-auto min-w-[220px] px-8 py-3.5 bg-cyber-red text-black font-mono font-bold text-sm tracking-[0.25em] uppercase hover:bg-white hover:text-black transition-all shadow-[0_0_30px_rgba(239,68,68,0.5)] flex items-center justify-center gap-2 cursor-pointer active:scale-95 rounded-sm border border-cyber-red"
+                >
+                  <span>MASUK</span>
+                </button>
+              </motion.div>
+            ) : (
+              <p className="text-[11px] text-gray-500 font-mono tracking-widest">
+                MEMPERSIAPKAN SISTEM...
+              </p>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     );
@@ -121,6 +168,7 @@ export default function App() {
     { id: 'email', label: 'Lacak Email', icon: Mail },
     { id: 'phone', label: 'Lacak HP', icon: Phone },
     { id: 'url', label: 'Cek URL', icon: Link2 },
+    { id: 'qris', label: 'Lacak QRIS', icon: QrCode },
     { id: 'crypto', label: 'Crypto Trace', icon: Wallet },
     { id: 'leak', label: 'Audit Kebocoran', icon: ShieldAlert },
     { id: 'ip', label: 'Lacak IP', icon: MapPin },
@@ -188,15 +236,48 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center lg:hidden shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Tactical BGM Controller */}
             <button
               type="button"
-              aria-label={isMenuOpen ? 'Tutup Menu' : 'Buka Menu'}
-              className="text-cyber-red min-h-[44px] min-w-[44px] flex items-center justify-center border border-cyber-border hover:bg-cyber-red/10 cursor-pointer"
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              onClick={() => tacticalAudio.toggle()}
+              aria-label={isAudioPlaying ? 'Mute Background Audio' : 'Aktifkan Background Audio'}
+              title={isAudioPlaying ? 'Mute Audio Taktis' : 'Nyalakan Audio Taktis'}
+              className={cn(
+                'min-h-[40px] px-3 py-2 text-[11px] font-mono tracking-widest uppercase transition-all duration-300 flex items-center gap-2 border cursor-pointer rounded-sm',
+                isAudioPlaying
+                  ? 'border-cyber-red bg-cyber-red/15 text-cyber-red shadow-[0_0_18px_rgba(239,68,68,0.3)]'
+                  : 'border-cyber-border text-gray-400 hover:text-white hover:border-cyber-red/40 bg-black/60'
+              )}
             >
-              {isMenuOpen ? <X className="size-6" /> : <Menu className="size-6" />}
+              {isAudioPlaying ? (
+                <>
+                  <Volume2 className="size-4 text-cyber-red animate-pulse" />
+                  <span className="hidden sm:inline">BGM</span>
+                  <span className="flex items-end gap-0.5 h-3">
+                    <span className="w-0.5 h-full bg-cyber-red animate-[pulse_0.6s_ease-in-out_infinite]" />
+                    <span className="w-0.5 h-2 bg-cyber-red animate-[pulse_0.9s_ease-in-out_infinite_0.2s]" />
+                    <span className="w-0.5 h-2.5 bg-cyber-red animate-[pulse_0.75s_ease-in-out_infinite_0.4s]" />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <VolumeX className="size-4 text-gray-500" />
+                  <span className="hidden sm:inline">BGM OFF</span>
+                </>
+              )}
             </button>
+
+            <div className="flex items-center lg:hidden">
+              <button
+                type="button"
+                aria-label={isMenuOpen ? 'Tutup Menu' : 'Buka Menu'}
+                className="text-cyber-red min-h-[40px] min-w-[40px] flex items-center justify-center border border-cyber-border hover:bg-cyber-red/10 cursor-pointer rounded-sm"
+                onClick={() => setIsMenuOpen(!isMenuOpen)}
+              >
+                {isMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -242,6 +323,7 @@ export default function App() {
             {tabId === 'email' && <EmailSearch />}
             {tabId === 'phone' && <PhoneSearch />}
             {tabId === 'url' && <UrlInspector />}
+            {tabId === 'qris' && <QrisTracer />}
             {tabId === 'crypto' && <CryptoTracer />}
             {tabId === 'leak' && <LeakChecker />}
             {tabId === 'ip' && <IPSearch />}

@@ -18,7 +18,8 @@ import {
   BurnerProvider,
   BurnerMailboxSession,
   BurnerMessageSummary,
-  BurnerMessageDetail
+  BurnerMessageDetail,
+  WebDossierResult
 } from "../types";
 import {
   USERNAME_CATALOG,
@@ -29,6 +30,7 @@ import {
   extractMetaShared,
   extractPivotsFromText,
   extractTitleShared,
+  matchesStrictTargetScope,
   runWithConcurrency,
   sanitizeHttpUrlShared
 } from "../shared/usernameCatalog";
@@ -41,6 +43,7 @@ import {
   buildPlatformApiHeaders,
   pickStealthProfile
 } from "../shared/httpStealth";
+import { runWebDossierEngine, isSafePublicHttpUrl } from "../shared/webDossier";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
@@ -544,31 +547,60 @@ async function nativeProbeGitHub(
     }
   }
 
-  if (!apiRateLimited && (plan.hasSpaces || mode === "deep")) {
+  if (!apiRateLimited && plan.hasSpaces) {
     try {
-      const searchUrl = `https://api.github.com/search/users?q=${encodeURIComponent(plan.fullName)}&per_page=1`;
+      const quoted = `"${plan.fullName}"`;
+      const searchUrl = `https://api.github.com/search/users?q=${encodeURIComponent(quoted)}&per_page=3`;
       await pacer.pace(searchUrl, 120, 140);
       const sRes = await nativeRequest({
         url: searchUrl,
         method: "GET",
         headers: ghHeaders
       });
-      const topUser = asJson<any>(sRes.data)?.items?.[0];
-      if (sRes.status === 200 && topUser?.login) {
-        return {
-          name: "GitHub",
-          url: sanitizeHttpUrlShared(topUser.html_url) || `https://github.com/${encodeURIComponent(topUser.login)}`,
-          exists: true,
-          matchedHandle: topUser.login,
-          note: `Cocok via pencarian nama "${plan.fullName}"`,
-          category: "Developer",
-          status: 200,
-          latencyMs: Date.now() - start,
-          title: `@${topUser.login}`,
-          avatar: sanitizeHttpUrlShared(topUser.avatar_url),
-          confidence: 88,
-          proofLevel: "API_CONFIRMED"
-        };
+      const items = Array.isArray(asJson<any>(sRes.data)?.items) ? asJson<any>(sRes.data).items : [];
+      if (sRes.status === 200 && items.length > 0) {
+        for (const item of items) {
+          if (!item?.login) continue;
+          let matched = matchesStrictTargetScope(item.login, plan.fullName);
+          let resolvedName = item.login;
+          let avatar = sanitizeHttpUrlShared(item.avatar_url);
+          if (!matched) {
+            try {
+              const profRes = await nativeRequest({
+                url: `https://api.github.com/users/${encodeURIComponent(item.login)}`,
+                method: "GET",
+                headers: ghHeaders
+              });
+              const prof = asJson<any>(profRes.data);
+              if (profRes.status === 200 && prof) {
+                const candidateText = [prof.login, prof.name].filter(Boolean).join(" ");
+                if (matchesStrictTargetScope(candidateText, plan.fullName)) {
+                  matched = true;
+                  resolvedName = prof.name ? `${prof.name} (@${item.login})` : `@${item.login}`;
+                  avatar = sanitizeHttpUrlShared(prof.avatar_url) || avatar;
+                }
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (matched) {
+            return {
+              name: "GitHub",
+              url: sanitizeHttpUrlShared(item.html_url) || `https://github.com/${encodeURIComponent(item.login)}`,
+              exists: true,
+              matchedHandle: item.login,
+              note: `Cocok persis dengan "${plan.fullName}"`,
+              category: "Developer",
+              status: 200,
+              latencyMs: Date.now() - start,
+              title: resolvedName,
+              avatar,
+              confidence: 92,
+              proofLevel: "API_CONFIRMED"
+            };
+          }
+        }
       }
     } catch {
       // ignore
@@ -2146,5 +2178,124 @@ export async function nativeBurnMailbox(
     throw new Error("Gagal menghapus akun burner dari server email.");
   }
 }
+
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.includes(",") ? b64.split(",")[1] : b64;
+  const binStr = atob(clean);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function browserInflate(compressed: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === "undefined") return null;
+  for (const format of ["deflate", "deflate-raw"] as const) {
+    try {
+      const ds = new DecompressionStream(format);
+      const copy = new Uint8Array(compressed);
+      const stream = new Blob([copy]).stream().pipeThrough(ds);
+      const buf = await new Response(stream).arrayBuffer();
+      return new Uint8Array(buf);
+    } catch {
+      // try next format
+    }
+  }
+  return null;
+}
+
+export async function nativeFetchPdfBytes(url: string): Promise<Uint8Array> {
+  if (!isSafePublicHttpUrl(url)) {
+    throw new Error("URL PDF tidak valid.");
+  }
+  const res = await nativeRequest({
+    url,
+    method: "GET",
+    responseType: "arraybuffer",
+    connectTimeout: 10000,
+    readTimeout: 15000,
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Accept: "application/pdf,*/*"
+    }
+  });
+  if (res.status < 200 || res.status >= 400) {
+    throw new Error(`Gagal mengunduh PDF (HTTP ${res.status}).`);
+  }
+  if (typeof res.data === "string") {
+    return base64ToBytes(res.data);
+  }
+  if (res.data instanceof ArrayBuffer) {
+    return new Uint8Array(res.data);
+  }
+  throw new Error("Format respons PDF tidak dikenali.");
+}
+
+export async function nativeScanWebDossier(
+  target: string,
+  profileUrls?: { name: string; url: string }[]
+): Promise<WebDossierResult> {
+  return runWebDossierEngine(
+    target,
+    {
+      fetchText: async (url, opts) => {
+        if (!isSafePublicHttpUrl(url)) return null;
+        try {
+          const res = await nativeRequest({
+            url,
+            method: "GET",
+            connectTimeout: opts?.timeoutMs ?? 6000,
+            readTimeout: opts?.timeoutMs ?? 6500,
+            headers: opts?.headers || { "User-Agent": BROWSER_UA }
+          });
+          return {
+            status: res.status,
+            finalUrl: res.url || url,
+            text: asText(res.data).slice(0, 350_000),
+            contentType: getHeader(res.headers, "content-type") || ""
+          };
+        } catch {
+          return null;
+        }
+      },
+      fetchBinary: async (url, opts) => {
+        if (!isSafePublicHttpUrl(url)) return null;
+        try {
+          const res = await nativeRequest({
+            url,
+            method: "GET",
+            responseType: "arraybuffer",
+            connectTimeout: opts?.timeoutMs ?? 8000,
+            readTimeout: opts?.timeoutMs ?? 9000,
+            headers: opts?.headers || { "User-Agent": BROWSER_UA, Accept: "application/pdf,*/*" }
+          });
+          let data: Uint8Array;
+          if (typeof res.data === "string") {
+            data = base64ToBytes(res.data);
+          } else if (res.data instanceof ArrayBuffer) {
+            data = new Uint8Array(res.data);
+          } else {
+            return null;
+          }
+          if (opts?.maxBytes && data.length > opts.maxBytes) {
+            data = data.slice(0, opts.maxBytes);
+          }
+          return {
+            status: res.status,
+            finalUrl: res.url || url,
+            data,
+            contentType: getHeader(res.headers, "content-type") || ""
+          };
+        } catch {
+          return null;
+        }
+      },
+      inflate: browserInflate
+    },
+    { profileUrls }
+  );
+}
+
 
 

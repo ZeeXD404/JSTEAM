@@ -12,6 +12,7 @@ import {
   extractMetaShared,
   extractPivotsFromText,
   extractTitleShared,
+  matchesStrictTargetScope,
   runWithConcurrency,
   sanitizeHttpUrlShared
 } from "../src/shared/usernameCatalog";
@@ -423,32 +424,60 @@ async function probeGitHub(
     }
   }
 
-  // 3. If user searched a full name with spaces or deep mode, search GitHub users by name
-  if (!apiRateLimited && (plan.hasSpaces || mode === "deep")) {
+  // 3. If user searched a full name with spaces, search GitHub users by exact quoted name & verify strict scope
+  if (!apiRateLimited && plan.hasSpaces) {
     try {
-      const searchUrl = `https://api.github.com/search/users?q=${encodeURIComponent(plan.fullName)}&per_page=1`;
+      const quoted = `"${plan.fullName}"`;
+      const searchUrl = `https://api.github.com/search/users?q=${encodeURIComponent(quoted)}&per_page=3`;
       await pacer.pace(searchUrl, 120, 140);
       const searchRes = await axios.get(searchUrl, {
         timeout: 5500,
         validateStatus: () => true,
         headers: ghHeaders
       });
-      const topUser = searchRes.data?.items?.[0];
-      if (searchRes.status === 200 && topUser?.login) {
-        return {
-          name: "GitHub",
-          url: sanitizeHttpUrlShared(topUser.html_url) || `https://github.com/${encodeURIComponent(topUser.login)}`,
-          exists: true,
-          matchedHandle: topUser.login,
-          note: `Cocok via pencarian nama "${plan.fullName}"`,
-          category: "Developer",
-          status: 200,
-          latencyMs: Date.now() - start,
-          title: `@${topUser.login}`,
-          avatar: sanitizeHttpUrlShared(topUser.avatar_url),
-          confidence: 88,
-          proofLevel: "API_CONFIRMED"
-        };
+      const items = Array.isArray(searchRes.data?.items) ? searchRes.data.items : [];
+      if (searchRes.status === 200 && items.length > 0) {
+        for (const item of items) {
+          if (!item?.login) continue;
+          let matched = matchesStrictTargetScope(item.login, plan.fullName);
+          let resolvedName = item.login;
+          let avatar = sanitizeHttpUrlShared(item.avatar_url);
+          if (!matched) {
+            try {
+              const profRes = await axios.get(`https://api.github.com/users/${encodeURIComponent(item.login)}`, {
+                timeout: 4500,
+                validateStatus: () => true,
+                headers: ghHeaders
+              });
+              if (profRes.status === 200 && profRes.data) {
+                const candidateText = [profRes.data.login, profRes.data.name].filter(Boolean).join(" ");
+                if (matchesStrictTargetScope(candidateText, plan.fullName)) {
+                  matched = true;
+                  resolvedName = profRes.data.name ? `${profRes.data.name} (@${item.login})` : `@${item.login}`;
+                  avatar = sanitizeHttpUrlShared(profRes.data.avatar_url) || avatar;
+                }
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (matched) {
+            return {
+              name: "GitHub",
+              url: sanitizeHttpUrlShared(item.html_url) || `https://github.com/${encodeURIComponent(item.login)}`,
+              exists: true,
+              matchedHandle: item.login,
+              note: `Cocok persis dengan "${plan.fullName}"`,
+              category: "Developer",
+              status: 200,
+              latencyMs: Date.now() - start,
+              title: resolvedName,
+              avatar,
+              confidence: 92,
+              proofLevel: "API_CONFIRMED"
+            };
+          }
+        }
       }
     } catch {
       // ignore

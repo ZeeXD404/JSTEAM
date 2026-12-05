@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from "react";
-import { scanUsername, downloadExportFile } from "../services/osintService";
-import { UsernameScanResult } from "../types";
+import { scanUsername, scanWebDossier, downloadPdfDocument, downloadExportFile } from "../services/osintService";
+import { UsernameScanResult, WebDossierResult } from "../types";
 import {
   Search,
   Loader2,
@@ -13,7 +13,9 @@ import {
   Globe,
   Mail,
   Link2,
-  AtSign
+  AtSign,
+  FileText,
+  Phone
 } from "lucide-react";
 
 const CATEGORIES = [
@@ -41,9 +43,18 @@ function buildPreviewVariants(raw: string, mode: "standard" | "deep"): string[] 
   const normalized = raw.trim().replace(/\s+/g, " ");
   if (!/\s/.test(normalized)) {
     const clean = normalized.replace(/^@+/, "");
-    if (!clean || mode !== "deep") return [];
-    const lower = clean.toLowerCase();
-    return Array.from(new Set([clean, `${lower}_`, `${lower}.id`, `_${lower}`, `${lower}official`]));
+    if (!clean || mode !== "deep" || !/[._-]/.test(clean)) return [];
+    const parts = clean.toLowerCase().split(/[._-]+/).filter(Boolean);
+    if (parts.length < 2) return [];
+    return Array.from(
+      new Set([
+        clean,
+        parts.join(""),
+        parts.join("."),
+        parts.join("_"),
+        parts.join("-")
+      ].filter((s) => s.length >= 2))
+    );
   }
   const tokens = normalized
     .toLowerCase()
@@ -51,19 +62,11 @@ function buildPreviewVariants(raw: string, mode: "standard" | "deep"): string[] 
     .map((t) => t.replace(/[^a-z0-9]/g, ""))
     .filter(Boolean);
   if (tokens.length === 0) return [];
-  const first = tokens[0];
-  const last = tokens[tokens.length - 1];
-  const base = [
-    tokens.join(""),
-    tokens.join("."),
-    tokens.join("_"),
-    tokens.join("-"),
-    tokens.length >= 2 ? `${first[0]}${last}` : ""
-  ];
-  if (mode === "deep" && tokens.length >= 2) {
-    base.push(`${first[0]}.${last}`, `${first}${last[0]}`, `${last}${first}`);
+  const base = [tokens.join(""), tokens.join("."), tokens.join("_")];
+  if (mode === "deep") {
+    base.push(tokens.join("-"));
   }
-  return Array.from(new Set(base.filter(Boolean)));
+  return Array.from(new Set(base.filter((s) => s.length >= 2)));
 }
 
 function getGoogleSitePivot(siteName: string, query: string): string {
@@ -110,6 +113,9 @@ export default function UsernameSearch() {
   const [error, setError] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("SEMUA");
   const [searchFilter, setSearchFilter] = useState("");
+  const [dossier, setDossier] = useState<WebDossierResult | null>(null);
+  const [dossierLoading, setDossierLoading] = useState(false);
+  const [downloadingPdfUrl, setDownloadingPdfUrl] = useState<string | null>(null);
   const activeRunIdRef = useRef(0);
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -122,12 +128,15 @@ export default function UsernameSearch() {
     setError("");
     setPartialWarning(null);
     setResults([]);
+    setDossier(null);
+    setDossierLoading(false);
     setSearchedTarget(clean);
     setActiveFilter("SEMUA");
     setSearchFilter("");
 
     const failedBatches: string[] = [];
     let receivedCount = 0;
+    const collectedProfileUrls: { name: string; url: string }[] = [];
 
     try {
       for (let i = 0; i < SCAN_BATCHES.length; i++) {
@@ -144,6 +153,11 @@ export default function UsernameSearch() {
 
           if (Array.isArray(batchData) && batchData.length > 0) {
             receivedCount += batchData.length;
+            for (const item of batchData) {
+              if (item?.exists && item.url && item.name) {
+                collectedProfileUrls.push({ name: item.name, url: item.url });
+              }
+            }
             setResults((prev) => {
               const existingNames = new Set(prev.map((r) => r.name));
               const fresh: UsernameScanResult[] = [];
@@ -175,12 +189,46 @@ export default function UsernameSearch() {
             `Sebagian batch tidak merespons tepat waktu (${failedBatches.join(", ")}). Hasil kategori lain tetap ditampilkan.`
           );
         }
+
+        // Deep Web & PDF Document Crawl
+        setDossierLoading(true);
+        setBatchProgress("Menarik halaman web, dokumen PDF & ekstraksi kontak target...");
+        try {
+          const dossierRes = await scanWebDossier(clean, collectedProfileUrls.slice(0, 8));
+          if (activeRunIdRef.current === runId) {
+            setDossier(dossierRes);
+          }
+        } catch {
+          // Keep platform results even if web dossier fails
+        } finally {
+          if (activeRunIdRef.current === runId) {
+            setDossierLoading(false);
+          }
+        }
       }
     } finally {
       if (activeRunIdRef.current === runId) {
         setLoading(false);
         setBatchProgress(null);
       }
+    }
+  };
+
+  const handleDownloadPdf = async (url: string, title: string) => {
+    setDownloadingPdfUrl(url);
+    try {
+      await downloadPdfDocument(url, title);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    } finally {
+      setDownloadingPdfUrl(null);
+    }
+  };
+
+  const handleDownloadAllPdfs = async () => {
+    if (!dossier?.discoveredPdfs?.length) return;
+    for (const doc of dossier.discoveredPdfs.slice(0, 5)) {
+      await handleDownloadPdf(doc.url, doc.title);
     }
   };
 
@@ -247,6 +295,7 @@ export default function UsernameSearch() {
           blockedCount,
           totalChecked: results.length,
           aggregatedPivots,
+          webDossier: dossier,
           results
         },
         null,
@@ -292,7 +341,7 @@ export default function UsernameSearch() {
           Pemindaian Identitas
         </h2>
         <p className="text-xs text-gray-400 mt-2 font-mono uppercase tracking-widest">
-          130+ Platform Terkalibrasi · Multi-Signal Confidence · Ekstraksi Pivot
+          150+ Platform Terkalibrasi · Multi-Signal Confidence · Ekstraksi Pivot
         </p>
       </div>
 
@@ -338,7 +387,7 @@ export default function UsernameSearch() {
           </div>
           <span className="text-gray-400 text-[11px]">
             {scanMode === "deep"
-              ? "Menguji varian handle (_id, .id, official, inisial)"
+              ? "Menguji kombinasi pemisah ketat sesuai nama target (., _, -)"
               : "Pemindaian progresif 6 kategori platform"}
           </span>
         </div>
@@ -450,6 +499,228 @@ export default function UsernameSearch() {
                       {u.replace(/^https?:\/\//, "")} <ExternalLink className="size-3 shrink-0" />
                     </a>
                   ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Deep Web & PDF Document Dossier */}
+          {(dossierLoading || dossier) && (
+            <div className="tactical-card space-y-5 border-cyan-500/40">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cyber-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Globe className="size-4 text-cyber-red shrink-0" />
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-mono font-bold text-white uppercase tracking-widest">
+                      Ekstraksi Web &amp; Dokumen PDF Target
+                    </h3>
+                    <p className="text-[11px] font-mono text-gray-400 mt-0.5">
+                      {dossierLoading
+                        ? "Sedang menarik halaman web, dokumen PDF & mengekstrak kontak..."
+                        : `${dossier?.hits.length ?? 0} Halaman Web · ${dossier?.discoveredPdfs.length ?? 0} Dokumen PDF · ${dossier?.extractedIntel.emails.length ?? 0} Email · ${dossier?.extractedIntel.phones.length ?? 0} No. HP`}
+                    </p>
+                  </div>
+                </div>
+
+                {dossier && dossier.discoveredPdfs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAllPdfs}
+                    disabled={Boolean(downloadingPdfUrl)}
+                    className="px-3.5 py-2 bg-cyber-red text-black font-mono font-bold text-[11px] uppercase tracking-wider hover:bg-white transition-colors flex items-center justify-center gap-1.5 rounded-sm cursor-pointer shrink-0"
+                  >
+                    <Download className="size-3.5" />
+                    <span>Unduh Semua PDF ({Math.min(dossier.discoveredPdfs.length, 5)})</span>
+                  </button>
+                )}
+              </div>
+
+              {dossier && (
+                <div className="space-y-5">
+                  {/* Extracted Contacts & Intel Summary */}
+                  {(dossier.extractedIntel.emails.length > 0 ||
+                    dossier.extractedIntel.phones.length > 0 ||
+                    dossier.extractedIntel.handles.length > 0) && (
+                    <div className="p-3.5 bg-black/70 border border-emerald-500/30 rounded-sm space-y-2 font-mono text-xs">
+                      <div className="text-emerald-400 font-bold uppercase text-[11px] tracking-wider">
+                        Informasi Kontak &amp; Identitas Ditarik dari Web / PDF
+                      </div>
+                      <div className="flex flex-wrap gap-x-6 gap-y-2">
+                        {dossier.extractedIntel.emails.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Mail className="size-3.5 text-emerald-400" />
+                            <span className="text-gray-400">Email:</span>
+                            {dossier.extractedIntel.emails.map((em) => (
+                              <span key={em} className="text-emerald-300 select-all bg-emerald-500/10 px-2 py-0.5 border border-emerald-500/30">
+                                {em}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {dossier.extractedIntel.phones.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Phone className="size-3.5 text-amber-400" />
+                            <span className="text-gray-400">Telepon/WA:</span>
+                            {dossier.extractedIntel.phones.map((ph) => (
+                              <span key={ph} className="text-amber-300 select-all bg-amber-500/10 px-2 py-0.5 border border-amber-500/30">
+                                {ph}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {dossier.extractedIntel.handles.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <AtSign className="size-3.5 text-cyan-400" />
+                            <span className="text-gray-400">Handle:</span>
+                            {dossier.extractedIntel.handles.slice(0, 8).map((hd) => (
+                              <span key={hd} className="text-cyan-300">
+                                @{hd}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Discovered PDFs */}
+                  {dossier.discoveredPdfs.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-mono font-bold text-cyber-red uppercase tracking-wider flex items-center gap-2">
+                        <FileText className="size-4" />
+                        <span>Dokumen PDF Ditemukan ({dossier.discoveredPdfs.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {dossier.discoveredPdfs.map((pdf) => (
+                          <div
+                            key={pdf.url}
+                            className="p-3.5 bg-black/75 border border-cyber-border hover:border-cyber-red/50 rounded-sm space-y-2 font-mono text-xs transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-white font-bold line-clamp-2">{pdf.title}</div>
+                                <div className="text-[11px] text-gray-400 mt-0.5">
+                                  {pdf.source}
+                                  {pdf.sizeBytes ? ` · ${(pdf.sizeBytes / 1024).toFixed(0)} KB` : ""}
+                                  {pdf.pageCount ? ` · ${pdf.pageCount} hal` : ""}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadPdf(pdf.url, pdf.title)}
+                                disabled={downloadingPdfUrl === pdf.url}
+                                className="px-2.5 py-1.5 bg-cyber-red/15 border border-cyber-red/50 text-cyber-red hover:bg-cyber-red hover:text-black text-[11px] uppercase font-bold flex items-center gap-1 rounded-sm shrink-0 cursor-pointer transition-colors"
+                              >
+                                {downloadingPdfUrl === pdf.url ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <Download className="size-3" />
+                                )}
+                                <span>Unduh</span>
+                              </button>
+                            </div>
+
+                            {(pdf.author || pdf.creator || pdf.creationDate) && (
+                              <div className="text-[11px] text-gray-300 bg-black/60 p-2 border border-cyber-border/50 space-y-0.5">
+                                {pdf.author && (
+                                  <div>
+                                    <span className="text-gray-500">Author PDF: </span>
+                                    <span className="text-emerald-300">{pdf.author}</span>
+                                  </div>
+                                )}
+                                {pdf.creator && (
+                                  <div>
+                                    <span className="text-gray-500">Aplikasi/Creator: </span>
+                                    <span>{pdf.creator}</span>
+                                  </div>
+                                )}
+                                {pdf.creationDate && (
+                                  <div>
+                                    <span className="text-gray-500">Tanggal Buat: </span>
+                                    <span>{pdf.creationDate}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {(pdf.emails.length > 0 || pdf.phones.length > 0) && (
+                              <div className="text-[11px] space-y-0.5">
+                                {pdf.emails.length > 0 && (
+                                  <div className="text-emerald-300 truncate">Email: {pdf.emails.join(", ")}</div>
+                                )}
+                                {pdf.phones.length > 0 && (
+                                  <div className="text-amber-300 truncate">No. HP: {pdf.phones.join(", ")}</div>
+                                )}
+                              </div>
+                            )}
+
+                            {pdf.textPreview && (
+                              <p className="text-[11px] text-gray-400 line-clamp-3 leading-relaxed border-t border-cyber-border/40 pt-1.5">
+                                {pdf.textPreview}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Discovered Web Pages */}
+                  {dossier.hits.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-mono font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-2">
+                        <Globe className="size-4" />
+                        <span>Halaman Web &amp; Artikel Terkait ({dossier.hits.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
+                        {dossier.hits.map((hit) => (
+                          <div
+                            key={hit.url}
+                            className="p-3 bg-black/65 border border-cyber-border hover:border-cyan-500/40 rounded-sm space-y-1.5 font-mono text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <a
+                                href={hit.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-white hover:text-cyber-red font-bold line-clamp-2 inline-flex items-start gap-1.5"
+                              >
+                                <span>{hit.title}</span>
+                                <ExternalLink className="size-3 shrink-0 mt-1 text-cyber-red" />
+                              </a>
+                              <span className="text-[10px] px-1.5 py-0.5 border border-cyber-border text-gray-400 shrink-0">
+                                {hit.source}
+                              </span>
+                            </div>
+
+                            {hit.snippet && (
+                              <p className="text-[11px] text-gray-400 line-clamp-3 leading-relaxed">{hit.snippet}</p>
+                            )}
+
+                            {(hit.emails.length > 0 || hit.phones.length > 0 || hit.pdfLinks.length > 0) && (
+                              <div className="text-[11px] space-y-0.5 pt-1 border-t border-cyber-border/40">
+                                {hit.emails.length > 0 && (
+                                  <div className="text-emerald-300 truncate">Email: {hit.emails.join(", ")}</div>
+                                )}
+                                {hit.phones.length > 0 && (
+                                  <div className="text-amber-300 truncate">No. HP: {hit.phones.join(", ")}</div>
+                                )}
+                                {hit.pdfLinks.length > 0 && (
+                                  <div className="text-cyber-red truncate">PDF di halaman: {hit.pdfLinks.length} file</div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {dossier.hits.length === 0 && dossier.discoveredPdfs.length === 0 && (
+                    <p className="text-xs font-mono text-gray-400">
+                      Tidak ditemukan dokumen PDF atau artikel web terindeks yang cocok untuk target "{searchedTarget}". Gunakan tautan Google Index di atas untuk penelusuran manual lebih luas.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
